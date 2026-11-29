@@ -28,7 +28,7 @@ WALL_T = 0.40                                     # 지하 외벽 두께 (가정
 
 from labels import LABELS  # noqa: E402  실명 (사진 픽셀 좌표)
 TITLES = {"B1": "지하1층 주차장 평면도", "B2": "지하2층 주차장 평면도"}
-SOURCE = {"B1": "IMG_6295", "B2": "IMG_6296"}
+SOURCE = {"B1": "IMG_6306 (원본 IMG_6295)", "B2": "IMG_6305 (원본 IMG_6296)"}
 
 LAYERS = [("A-WALL", 7, 50), ("A-LINE", 7, 25), ("A-PARK", 3, 18), ("A-PARK-H", 5, 18), ("S-COLM", 1, 25), ("A-RAMP", 5, 25),
           ("A-STAIR", 4, 25), ("A-DOOR", 6, 18), ("A-WALL-INT", 7, 35), ("A-EQPM", 5, 25), ("A-SHAFT", 8, 18), ("A-PLUM", 4, 18), ("A-EVAC", 1, 35), ("A-TEXT", 7, 18), ("A-DIMS", 2, 13),
@@ -36,6 +36,10 @@ LAYERS = [("A-WALL", 7, 50), ("A-LINE", 7, 25), ("A-PARK", 3, 18), ("A-PARK-H", 
 
 
 def px2m(d, px, py):
+    """labels.py의 기준 사진 px -> 이 사진 px (외곽선 비례) -> m"""
+    from labels import ref2px
+    if d.get("outline_px"):
+        px, py = ref2px(d["name"], px, py, d["outline_px"])
     ax, ay = d["px_per_m"]
     return px / ax, (d["size_px"][1] - py) / ay
 

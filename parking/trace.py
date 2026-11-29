@@ -43,6 +43,59 @@ def rectify(img):
     return cv2.rotate(out, cv2.ROTATE_90_CLOCKWISE), [tl.tolist(), tr.tolist(), br.tolist(), bl.tolist()]
 
 
+def straighten(img):
+    """렌즈 왜곡 보정: 외벽 네 변을 2차 곡선으로 맞춘 뒤, 곧은 직사각형이 되도록 펴는 변위장(Coons patch)."""
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    dark = gray < np.median(gray) * 0.6
+    hl = cv2.morphologyEx(dark.astype(np.uint8) * 255, cv2.MORPH_OPEN, np.ones((1, 25), np.uint8))
+    vl = cv2.morphologyEx(dark.astype(np.uint8) * 255, cv2.MORPH_OPEN, np.ones((25, 1), np.uint8))
+    rows = np.where((hl > 0).mean(1) > 0.25)[0]
+    cols = np.where((vl > 0).mean(0) > 0.25)[0]
+    x0, x1, y0, y1 = cols.min(), cols.max(), rows.min(), rows.max()
+    fits, sags = {}, {}
+    for side in ("L", "R", "T", "B"):
+        pos, at = [], []
+        if side in "LR":
+            c = x0 if side == "L" else x1
+            for y in range(int(y0) + 60, int(y1) - 60, 10):
+                band = dark[y, max(0, int(c) - 18):int(c) + 18]
+                if band.sum() >= 2:
+                    pos.append(max(0, int(c) - 18) + np.where(band)[0].mean()); at.append(y)
+        else:
+            c = y0 if side == "T" else y1
+            for x in range(int(x0) + 60, int(x1) - 60, 10):
+                band = dark[max(0, int(c) - 18):int(c) + 18, x]
+                if band.sum() >= 2:
+                    pos.append(max(0, int(c) - 18) + np.where(band)[0].mean()); at.append(x)
+        pos, at = np.array(pos), np.array(at)
+        k = np.polyfit(at, pos, 2)
+        r = np.abs(pos - np.polyval(k, at))                     # 기둥·문 등 튀는 점 빼고 다시
+        k = np.polyfit(at[r < 4], pos[r < 4], 2)
+        mid = (at.min() + at.max()) / 2
+        sag = float(np.polyval(k, mid) - (np.polyval(k, at.min()) + np.polyval(k, at.max())) / 2)
+        if abs(sag) > 10 or (r < 4).sum() < 20:              # 엉뚱한 선에 맞은 것: 곧은 변으로 본다
+            k = np.append(0.0, np.polyfit(at[r < 4], pos[r < 4], 1))
+            sag = 0.0
+        fits[side] = k
+        sags[side] = sag
+    if max(abs(v) for v in sags.values()) < 1.5:
+        return img, sags
+    H, W = gray.shape
+    XL = (np.polyval(fits["L"], y0) + np.polyval(fits["L"], y1)) / 2      # 펴진 뒤의 곧은 변 위치
+    XR = (np.polyval(fits["R"], y0) + np.polyval(fits["R"], y1)) / 2
+    YT = (np.polyval(fits["T"], x0) + np.polyval(fits["T"], x1)) / 2
+    YB = (np.polyval(fits["B"], x0) + np.polyval(fits["B"], x1)) / 2
+    gx, gy = np.meshgrid(np.arange(W, dtype=np.float32), np.arange(H, dtype=np.float32))
+    u = (gx - XL) / (XR - XL)
+    v = (gy - YT) / (YB - YT)
+    xl, xr = np.polyval(fits["L"], gy), np.polyval(fits["R"], gy)
+    yt, yb = np.polyval(fits["T"], gx), np.polyval(fits["B"], gx)
+    map_x = (xl + u * (xr - xl)).astype(np.float32)
+    map_y = (yt + v * (yb - yt)).astype(np.float32)
+    out = cv2.remap(img, map_x, map_y, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    return out, sags
+
+
 def masks(img):
     hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
@@ -110,7 +163,17 @@ def merge(segs, tol_gap=4):
 
 
 def main(path, name, out_json):
-    img, quad = rectify(cv2.imread(path))
+    raw = cv2.imread(path, cv2.IMREAD_UNCHANGED)
+    if raw.ndim == 3 and raw.shape[2] == 4:              # 투명 배경(잘라 낸 안내판): 짙은 배경에 얹는다
+        alpha = raw[..., 3:4].astype(np.float32) / 255
+        bgc = np.array([100, 30, 20], np.float32)
+        raw = (raw[..., :3].astype(np.float32) * alpha + bgc * (1 - alpha)).astype(np.uint8)
+        raw = cv2.copyMakeBorder(raw, 40, 40, 40, 40, cv2.BORDER_CONSTANT, value=(100, 30, 20))
+    img, quad = rectify(raw)
+    if max(img.shape[:2]) < 1700:                        # 기준값(px)이 원본 해상도 기준이라 키운다
+        f_ = 1800 / max(img.shape[:2])
+        img = cv2.resize(img, None, fx=f_, fy=f_, interpolation=cv2.INTER_CUBIC)
+    img, sags = straighten(img)                          # 렌즈 왜곡 (외벽을 곧게)
     H, W = img.shape[:2]
     dark, red, cores = masks(img)
     hl, vl = hv_lines(dark)
@@ -154,7 +217,12 @@ def main(path, name, out_json):
 
     horz = [c for c in cells if c[2] > c[3]]      # 깊이가 x 방향
     vert = [c for c in cells if c[3] > c[2]]      # 깊이가 y 방향
-    py_w = np.median(pitches(horz, 1, 0))         # 폭 피치 (y)
+    def tmean(v):                                  # 위아래 10% 뺀 평균 (정수 px 중앙값의 튐 방지)
+        v = np.sort(np.asarray(v, float))
+        k_ = int(len(v) * 0.1)
+        return float(v[k_:len(v) - k_].mean()) if len(v) > 4 else float(np.median(v))
+
+    py_w = tmean(pitches(horz, 1, 0))             # 폭 피치 (y)
     # 깊이 피치: 등을 맞댄 두 칸의 x 간격
     cols = defaultdict(list)
     for c in horz:
@@ -163,7 +231,7 @@ def main(path, name, out_json):
     for cc in cols.values():
         cc.sort(key=lambda c: c[0])
         dx += [b[0] - a[0] for a, b in zip(cc, cc[1:]) if 0.85 < (b[0] - a[0]) / (a[2] + 6) < 1.2]
-    px_d = np.median(dx)
+    px_d = tmean(dx)
     ax = px_d / STALL_D            # px per m, x
     ay = py_w / STALL_W            # px per m, y
     check = {}
@@ -317,14 +385,14 @@ def main(path, name, out_json):
 
     hsv_ = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
     hue_b = (hsv_[..., 0] > 85) & (hsv_[..., 0] < 135)
-    pale = (hue_b & (hsv_[..., 1] > 35)).astype(np.uint8)
+    pale = (hue_b & (hsv_[..., 1] > 25)).astype(np.uint8)
     vivid = (hue_b & (hsv_[..., 1] > 70)).astype(np.uint8)
 
     def has_symbol(c):
         """휠체어 기호: 연한 하늘색 픽셀이 충분하고 진한 파랑(계단실·사진 색번짐)은 적다."""
         x, y, w, h = c
         sl = (slice(y + 3, y + h - 3), slice(x + 3, x + w - 3))
-        return pale[sl].sum() >= 120 and vivid[sl].sum() < 30
+        return pale[sl].sum() >= 150 and vivid[sl].sum() < 30
 
     rebuilt = rebuild([c for c in cells if c[2] > c[3]], 1) + rebuild([c for c in cells if c[3] > c[2]], 0)
 
@@ -429,6 +497,18 @@ def main(path, name, out_json):
             keep[lab == i] = 255
     keep = cv2.morphologyEx(keep, cv2.MORPH_CLOSE, np.ones((25, 25), np.uint8))
     keep = cv2.morphologyEx(keep, cv2.MORPH_CLOSE, np.ones((5, 71), np.uint8))   # 빗금 사이 세로 틈
+    # 덜 어둡게 찍힌 부분: 찾은 램프 상자 안에서만 기준을 완화해 붙인다
+    loose = ((gray_.astype(np.float32) < bg * 0.7) &
+             (cv2.cvtColor(img, cv2.COLOR_BGR2HSV)[..., 1] < 90)).astype(np.uint8) * 255
+    loose = cv2.morphologyEx(loose, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    loose = cv2.morphologyEx(loose, cv2.MORPH_OPEN, np.ones((11, 11), np.uint8))
+    n_, lab_, st_, _ = cv2.connectedComponentsWithStats(keep, 8)
+    for i in range(1, n_):
+        x, y, w, h, a_ = st_[i]
+        if a_ > 3000 and w > 2.5 * h:
+            box_ = np.zeros_like(keep)
+            box_[max(0, y - 6):y + h + 6, max(0, x - 6):x + w + 6] = 255
+            keep = cv2.bitwise_or(keep, cv2.bitwise_and(loose, box_))
     keep = cv2.morphologyEx(keep, cv2.MORPH_OPEN, np.ones((17, 17), np.uint8))   # 붙은 벽선 떼기
     cnts, _ = cv2.findContours(keep, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     ramps, ramp_mask = [], np.zeros_like(solid)
@@ -436,8 +516,12 @@ def main(path, name, out_json):
         x, y, w, h = cv2.boundingRect(c)
         if cv2.contourArea(c) > 3000 and w > 2.5 * h:
             hull = cv2.convexHull(c)
-            if cv2.contourArea(hull) - cv2.contourArea(c) < 0.12 * cv2.contourArea(c):
-                c = hull                                   # 작은 홈은 메운다 (ㄱ자 램프는 그대로)
+            gap = np.zeros_like(keep)
+            cv2.drawContours(gap, [hull], -1, 255, -1)
+            cv2.drawContours(gap, [c], -1, 0, -1)
+            gdark = (gray_[gap > 0] < bg[gap > 0] * 0.6).mean() if (gap > 0).any() else 1.0
+            if cv2.contourArea(hull) - cv2.contourArea(c) < 0.12 * cv2.contourArea(c) or gdark > 0.6:
+                c = hull                                   # 홈이 작거나 실제로 검게 칠해져 있으면 메운다
             poly = cv2.approxPolyDP(c, 5, True).reshape(-1, 2)
             ramps.append([[px / ax, (H - py) / ay] for px, py in poly])
             cv2.drawContours(ramp_mask, [c], -1, 255, -1)
@@ -515,7 +599,10 @@ def main(path, name, out_json):
         fx0 = min(c[0] for c in cells) - 30; fx1 = max(c[0] + c[2] for c in cells) + 30
         fy0 = min(c[1] for c in cells) - 30; fy1 = max(c[1] + c[3] for c in cells) + 30
         colsd = [c for c in colsd if fx0 < c[0] < fx1 and fy0 < c[1] < fy1]
-    colsd = [c for c in colsd if all(abs(c[0] - lx) > 45 or abs(c[1] - ly) > 18 for lx, ly in TEXT_PX.get(name, []))]
+    from labels import ref2px
+    opx = (ox0, oy0, ox1, oy1)
+    text_px = [ref2px(name, lx, ly, opx) for lx, ly in TEXT_PX.get(name, [])]
+    colsd = [c for c in colsd if all(abs(c[0] - lx) > 45 or abs(c[1] - ly) > 18 for lx, ly in text_px)]
     # 주차칸 끝(위·아래 변 바로 밖)에 붙은 것만 기둥으로 본다
     def at_stall_end(c):
         for x_, y_, w_, h_ in cells:
@@ -543,6 +630,13 @@ def main(path, name, out_json):
             if a > 1500 and w > 40 and h > 40:
                 core_out.append({"color": cname, "rect": [X(x), Y(y + h), X(x + w), Y(y)]})
 
+    if not core_out:                                   # 색이 지워진 사진: 원본에서 찾은 위치
+        from labels import CORES_PX
+        for cname, x0r, y0r, x1r, y1r in CORES_PX.get(name, []):
+            x0_, y0_ = ref2px(name, x0r, y0r, (ox0, oy0, ox1, oy1))
+            x1_, y1_ = ref2px(name, x1r, y1r, (ox0, oy0, ox1, oy1))
+            core_out.append({"color": cname, "rect": [X(x0_), Y(y1_), X(x1_), Y(y0_)]})
+
     # ---- 피난동선 (빨강 굵은 선의 중심선)
     rh, rv = hv_lines(red, 41)
     route = []
@@ -562,7 +656,7 @@ def main(path, name, out_json):
         clean.append(pts.round(3).tolist())
     ramps = clean
 
-    data = dict(name=name, image=path, quad=quad, size_px=[W, H], px_per_m=[ax, ay],
+    data = dict(name=name, image=path, quad=quad, size_px=[W, H], px_per_m=[ax, ay], outline_px=[ox0, oy0, ox1, oy1], lens_sag_px=sags,
                 stall_pitch_px={"width_y": float(py_w), "depth_x": float(px_d)}, check=check,
                 aisle_note="", outline=outline, stalls=stalls, stalls_handicap=stalls_h, lines=lines, columns=columns,
                 ramps=ramps, cores=core_out, route=route)
@@ -570,7 +664,7 @@ def main(path, name, out_json):
     cv2.imwrite(out_json.replace(".json", "_rot.png"), img)
     print(f"{name}: {W}x{H}px, {ax:.2f}/{ay:.2f} px/m (x/y), outline {outline[2] - outline[0]:.1f} x "
           f"{outline[3] - outline[1]:.1f} m, stalls {len(stalls)}+{len(stalls_h)} (rebuilt {rebuilt}, mirrored {mirrored}), lines {len(lines)}, columns {len(columns)}, "
-          f"ramps {len(ramps)}, filled {added}, cores {len(core_out)}, route {len(route)}, check {check}")
+          f"lens sag {dict((k, round(v, 1)) for k, v in sags.items())}, ramps {len(ramps)}, filled {added}, cores {len(core_out)}, route {len(route)}, check {check}")
 
 
 if __name__ == "__main__":

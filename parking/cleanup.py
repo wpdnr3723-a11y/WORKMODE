@@ -15,7 +15,7 @@ import json
 import statistics as st
 from pathlib import Path
 
-from labels import LABELS, SYMBOLS
+from labels import LABELS, SYMBOLS, ref2px
 
 OUT = Path(__file__).parent / "out"
 W, D, WH = 2.3, 5.0, 3.3          # 일반 폭, 깊이, 장애인 폭
@@ -257,15 +257,22 @@ def main():
                       for r in d["ramps"]]
         ax, ay = d["px_per_m"]
         H = d["size_px"][1]
-        rooms = [(px / ax, (H - py) / ay) for t, px, py in LABELS[name] if t != "주차장"]
+        opx = d.get("outline_px")
+
+        def RX(px, py):                                  # 기준 사진 px -> 이 사진 px -> m
+            if opx:
+                px, py = ref2px(name, px, py, opx)
+            return px / ax, (H - py) / ay
+        rooms = [RX(px, py) for t, px, py in LABELS[name] if t != "주차장"]
         rooms += [((c["rect"][0] + c["rect"][2]) / 2, (c["rect"][1] + c["rect"][3]) / 2) for c in d["cores"]]
-        label_pts = [(px / ax, (H - py) / ay) for t, px, py in LABELS[name]]
+        label_pts = [RX(px, py) for t, px, py in LABELS[name]]
         lines, walls, doors = clean_lines(d["lines"], plain + hand, ramps_bbox, rooms, label_pts)
         # 기호 영역: 안의 추적선·벽 지우고 기호로
         sym = SYMBOLS.get(name, {})
         zones = []
         for kind, (zx0, zy0, zx1, zy1), door in sym.get("zones", []):
-            zones.append(dict(kind=kind, rect=[zx0 / ax, (H - zy1) / ay, zx1 / ax, (H - zy0) / ay], door=door))
+            (ax0, ay0), (ax1, ay1) = RX(zx0, zy1), RX(zx1, zy0)
+            zones.append(dict(kind=kind, rect=[ax0, ay0, ax1, ay1], door=door))
 
         def inside(l):
             mx, my = (l[0] + l[2]) / 2, (l[1] + l[3]) / 2
@@ -274,7 +281,7 @@ def main():
         walls = [l for l in walls if not inside(l)]
         lines = [l for l in lines if not inside(l)]
         for zx0, zy0, zx1, zy1 in sym.get("walls", []):
-            walls.append([zx0 / ax, (H - zy0) / ay, zx1 / ax, (H - zy1) / ay])
+            walls.append([*RX(zx0, zy0), *RX(zx1, zy1)])
         for z in zones:                                  # 기호 영역 테두리는 벽으로 (화장실·실은 walls로 따로)
             if z["kind"] in ("toilet", "room"):
                 continue
@@ -285,10 +292,11 @@ def main():
             and z["rect"][1] < (dr["at"] if dr["horizontal"] else (dr["a0"] + dr["a1"]) / 2) < z["rect"][3] for z in zones)]
         sym_doors = []
         for (dx0, dx1, dy) in sym.get("doors", []):
-            sym_doors.append(dict(horizontal=True, a0=dx0 / ax, a1=dx1 / ax, at=(H - dy) / ay, swing=1))
+            (da0, dat), (da1, _) = RX(dx0, dy), RX(dx1, dy)
+            sym_doors.append(dict(horizontal=True, a0=da0, a1=da1, at=dat, swing=1))
         doors += sym_doors
-        fixtures = [dict(kind=k, x=fx / ax, y=(H - fy) / ay, face=f) for k, fx, fy, f in sym.get("fixtures", [])]
-        notes = [dict(text=t, x=nx / ax, y=(H - ny) / ay) for t, nx, ny in sym.get("notes", [])]
+        fixtures = [dict(kind=k, x=RX(fx, fy)[0], y=RX(fx, fy)[1], face=f) for k, fx, fy, f in sym.get("fixtures", [])]
+        notes = [dict(text=t, x=RX(nx, ny)[0], y=RX(nx, ny)[1]) for t, nx, ny in sym.get("notes", [])]
         d.update(stalls=plain, stalls_handicap=hand, columns=[[x, y, COL_X, COL_Y] for x, y in cols], lines=lines, walls=walls, wall_t=PART_T, zones=zones, fixtures=fixtures, notes=notes,
                  doors=doors, grid_x=[[f"X{i + 1}", x] for i, x in enumerate(gx)],
                  grid_y=[[f"Y{i + 1}", y] for i, y in enumerate(gy)])
