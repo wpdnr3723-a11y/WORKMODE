@@ -141,9 +141,15 @@ def symbol_prims(d):
             polys.append(("A-PLUM", [P(-0.35, -0.25), P(-0.35, 0.25), P(-0.15, 0.25), P(-0.15, -0.25)], True))
             polys.append(("A-PLUM", [P(-0.15 + 0.28 + 0.28 * math.cos(a), 0.19 * math.sin(a))
                                      for a in [i * 2 * math.pi / 28 for i in range(28)]], True))
+        elif f["kind"] == "lav":                    # 세면기: 받침 + 타원 볼
+            polys.append(("A-PLUM", [P(-0.25, -0.3), P(-0.25, 0.3), P(0.2, 0.3), P(0.2, -0.3)], True))
+            polys.append(("A-PLUM", [P(-0.02 + 0.15 * math.cos(a), 0.2 * math.sin(a))
+                                     for a in [i * 2 * math.pi / 24 for i in range(24)]], True))
         else:                                       # 소변기: 벽에 붙은 반원
             polys.append(("A-PLUM", [P(-0.3 + 0.3 * math.sin(a), 0.2 * math.cos(a))
                                      for a in [i * math.pi / 14 for i in range(15)]], True))
+    for n in d.get("notes", []):
+        texts.append(("A-PLUM", n["x"], n["y"], n["text"], 0.3))
     return polys, texts
 
 

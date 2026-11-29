@@ -275,11 +275,21 @@ def main():
         lines = [l for l in lines if not inside(l)]
         for zx0, zy0, zx1, zy1 in sym.get("walls", []):
             walls.append([zx0 / ax, (H - zy0) / ay, zx1 / ax, (H - zy1) / ay])
-        for z in zones:                                  # 기호 영역 테두리는 벽으로
+        for z in zones:                                  # 기호 영역 테두리는 벽으로 (화장실·실은 walls로 따로)
+            if z["kind"] in ("toilet", "room"):
+                continue
             rx0, ry0, rx1, ry1 = z["rect"]
             walls += [[rx0, ry0, rx1, ry0], [rx1, ry0, rx1, ry1], [rx1, ry1, rx0, ry1], [rx0, ry1, rx0, ry0]]
+        doors = [dr for dr in doors if not any(                              # 화장실 안 자동 문 제외
+            z["kind"] == "toilet" and z["rect"][0] < ((dr["a0"] + dr["a1"]) / 2 if dr["horizontal"] else dr["at"]) < z["rect"][2]
+            and z["rect"][1] < (dr["at"] if dr["horizontal"] else (dr["a0"] + dr["a1"]) / 2) < z["rect"][3] for z in zones)]
+        sym_doors = []
+        for (dx0, dx1, dy) in sym.get("doors", []):
+            sym_doors.append(dict(horizontal=True, a0=dx0 / ax, a1=dx1 / ax, at=(H - dy) / ay, swing=1))
+        doors += sym_doors
         fixtures = [dict(kind=k, x=fx / ax, y=(H - fy) / ay, face=f) for k, fx, fy, f in sym.get("fixtures", [])]
-        d.update(stalls=plain, stalls_handicap=hand, columns=[[x, y, COL_X, COL_Y] for x, y in cols], lines=lines, walls=walls, wall_t=PART_T, zones=zones, fixtures=fixtures,
+        notes = [dict(text=t, x=nx / ax, y=(H - ny) / ay) for t, nx, ny in sym.get("notes", [])]
+        d.update(stalls=plain, stalls_handicap=hand, columns=[[x, y, COL_X, COL_Y] for x, y in cols], lines=lines, walls=walls, wall_t=PART_T, zones=zones, fixtures=fixtures, notes=notes,
                  doors=doors, grid_x=[[f"X{i + 1}", x] for i, x in enumerate(gx)],
                  grid_y=[[f"Y{i + 1}", y] for i, y in enumerate(gy)])
         json.dump(d, open(OUT / f"{name}_clean.json", "w"), ensure_ascii=False, indent=1)
