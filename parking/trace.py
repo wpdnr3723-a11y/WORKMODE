@@ -113,16 +113,33 @@ def main(path, name, out_json):
     H, W = img.shape[:2]
     dark, red, cores = masks(img)
     hl, vl = hv_lines(dark)
-    hv = cv2.dilate(cv2.bitwise_or(hl, vl), np.ones((3, 3), np.uint8))
+    rh0, rv0 = hv_lines(red, 41)                     # 빨간 동선의 직선부: 가려진 칸 경계 대신
+    lines_all = cv2.bitwise_or(cv2.bitwise_or(hl, vl), cv2.bitwise_or(rh0, rv0))
 
-    # ---- 주차칸 (선으로 둘러싸인 흰 칸)
-    n, _, st, _ = cv2.connectedComponentsWithStats(255 - hv, 4)
-    cells = []
-    for i in range(1, n):
-        x, y, w, h, a = st[i]
-        s, l = min(w, h), max(w, h)
-        if a / (w * h) > 0.8 and 30 < s < 75 and 75 < l < 150 and 1.6 < l / s < 3.4:
-            cells.append((int(x), int(y), int(w), int(h)))
+    # ---- 주차칸 (선으로 둘러싸인 흰 칸). 선 굵기 두 가지로 찾아 겹치지 않게 합친다:
+    #      얇게 하면 칸이 덜 깎이고, 두껍게 하면 동선·경계선 사이 틈이 막힌다.
+    def find_cells(d):
+        hv_ = cv2.dilate(lines_all, np.ones((d, d), np.uint8))
+        n_, _, st_, _ = cv2.connectedComponentsWithStats(255 - hv_, 4)
+        out_ = []
+        for i in range(1, n_):
+            x, y, w, h, a = st_[i]
+            s, l = min(w, h), max(w, h)
+            if a / (w * h) > 0.8 and 30 < s < 75 and 75 < l < 150 and 1.6 < l / s < 3.4:
+                g = (d - 3) // 2                       # 두껍게 깎인 만큼 되돌린다
+                out_.append((int(x) - g, int(y) - g, int(w) + 2 * g, int(h) + 2 * g))
+        return out_
+
+    def overlaps(a, b):
+        ix = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
+        iy = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
+        return ix > 0 and iy > 0 and ix * iy > 0.3 * min(a[2] * a[3], b[2] * b[3])
+
+    cells = find_cells(3)
+    for c in find_cells(5):
+        if not any(overlaps(c, e) for e in cells):
+            cells.append(c)
+    hv = cv2.dilate(lines_all, np.ones((3, 3), np.uint8))
 
     def pitches(group, along, across):
         rows = defaultdict(list)
@@ -163,12 +180,14 @@ def main(path, name, out_json):
                  "depth_over_width_same_axis_y": float(np.median(dy) / py_w) if dy else None}
 
     # 같은 열에서 1~2칸 빠진 자리: 칸 경계선이 사진에 있을 때만 채운다
+    seen = cv2.bitwise_or(dark, cv2.dilate(red, np.ones((7, 7), np.uint8)))   # 빨간 동선에 가린 선도 인정
+
     def line_ok(x0_, x1_, y_, horizontal=True):
         y_ = int(round(y_))
         if horizontal:
-            band = dark[max(0, y_ - 3):y_ + 4, int(x0_) + 4:int(x1_) - 4]
+            band = seen[max(0, y_ - 3):y_ + 4, int(x0_) + 4:int(x1_) - 4]
             return band.size and (band.max(0) > 0).mean() > 0.6
-        band = dark[int(x0_) + 4:int(x1_) - 4, max(0, y_ - 3):y_ + 4]
+        band = seen[int(x0_) + 4:int(x1_) - 4, max(0, y_ - 3):y_ + 4]
         return band.size and (band.max(1) > 0).mean() > 0.6
 
     added = 0
@@ -183,7 +202,7 @@ def main(path, name, out_json):
                 pitch = (b_[along] - a_[along])
                 one = a_[along + 2] + 6
                 k = round(pitch / one)
-                if k in (2, 3) and abs(pitch / one - k) < 0.12:
+                if k in (2, 3, 4, 5) and abs(pitch / one - k) < 0.12:
                     ok = True
                     for j in range(1, k + 1):
                         pos = a_[along] - 3 + j * pitch / k
@@ -307,6 +326,21 @@ def main(path, name, out_json):
         fy0 = min(c[1] for c in cells) - 30; fy1 = max(c[1] + c[3] for c in cells) + 30
         colsd = [c for c in colsd if fx0 < c[0] < fx1 and fy0 < c[1] < fy1]
     colsd = [c for c in colsd if all(abs(c[0] - lx) > 45 or abs(c[1] - ly) > 18 for lx, ly in TEXT_PX.get(name, []))]
+    # 주차칸 끝(위·아래 변 바로 밖)에 붙은 것만 기둥으로 본다
+    def at_stall_end(c):
+        for x_, y_, w_, h_ in cells:
+            if x_ - 25 <= c[0] <= x_ + w_ + 25 and (abs(c[1] - y_) < 22 or abs(c[1] - (y_ + h_)) < 22):
+                return True
+        return False
+    colsd = [c for c in colsd if at_stall_end(c)]
+    merged = []
+    for c in sorted(colsd):
+        if merged and abs(c[0] - merged[-1][0]) < 20 and abs(c[1] - merged[-1][1]) < 12:
+            continue
+        if any(abs(c[0] - m[0]) < 20 and abs(c[1] - m[1]) < 12 for m in merged):
+            continue
+        merged.append(c)
+    colsd = merged
     columns = [[X(cx), Y(cy), w / ax, h / ay] for cx, cy, w, h in colsd]
 
     # ---- 계단실 (색칠한 영역)
