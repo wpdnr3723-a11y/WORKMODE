@@ -9,7 +9,9 @@
 | `out/parking_plans.pdf` | 두 층 미리보기 (A3) |
 | `out/B1_overlay.jpg`, `out/B2_overlay.jpg` | 검수: 추출 결과를 보정된 사진 위에 겹친 것 |
 | `trace.py` | 사진 → 요소 추출 (JSON) |
-| `cad.py` | JSON → DXF·PDF |
+| `cleanup.py` | 도면 정리: 주차칸 2300 x 5000 정렬, 기둥 격자, 벽선 정리, 문, 격자 번호 |
+| `labels.py` | 실명 위치 |
+| `cad.py` | 정리된 JSON → DXF·PDF |
 
 ## 왜곡 보정과 축척
 
@@ -24,12 +26,14 @@
 ## 레이어
 
 `A-WALL` 외벽(두께 400 가정) · `A-LINE` 실·벽 선 · `A-PARK` 주차칸 · `A-PARK-H` 장애인 주차칸 · `S-COLM` 기둥 · `A-RAMP` 램프 ·
-`A-STAIR` 계단실 · `A-EVAC` 피난동선 · `A-TEXT` 실명 · `A-DIMS` 치수. 글꼴은 맑은 고딕(malgun.ttf).
+`A-STAIR` 계단실(디딤판 280·오름 화살표) · `A-DOOR` 문 · `A-EVAC` 피난동선 · `A-TEXT` 실명 · `A-DIMS` 전체·격자 치수 · `S-GRID` 기둥 격자(X·Y 번호). 글꼴은 맑은 고딕(malgun.ttf).
 
 ## 한계
 
 - 안내판 그림을 따라 그린 것이라 실측 도면이 아닙니다 (±2 % 안팎).
-- 주차: 지하1층 139면(장애인 6면), 지하2층 164면. 경계선이 글자에 가려진 칸은 경계선 간격과 등을 맞댄 짝 칸으로 복원했습니다.
+- 주차: 지하1층 138면(장애인 6면), 지하2층 164면. 모든 칸을 2300 x 5000(장애인 3300 x 5000)으로 정렬했습니다.
+- 기둥(600 x 600 가정)은 사진의 규칙대로 블록 끝마다 3개, 주 격자선과 외벽이 만나는 곳에 넣었습니다. 실제 구조도면과 다를 수 있습니다.
+- 문은 실명·계단실 근처 벽의 0.8~1.8 m 틈에만 넣었습니다. 열리는 방향은 확인할 수 없어 한 방향으로 그렸습니다.
 - 층 이름(지하1·2층)은 요금정산소 유무로 추정했습니다.
 
 ## 다시 만들기
@@ -37,5 +41,6 @@
 ```bash
 uv run trace.py photos/IMG_6295.jpeg B1 out/B1.json
 uv run trace.py photos/IMG_6296.jpeg B2 out/B2.json
+python3 cleanup.py
 uv run cad.py
 ```

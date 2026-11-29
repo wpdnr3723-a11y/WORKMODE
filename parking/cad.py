@@ -2,9 +2,9 @@
 # requires-python = ">=3.10"
 # dependencies = ["ezdxf>=1.3", "matplotlib>=3.8", "koreanize-matplotlib>=0.1.1", "setuptools", "opencv-python-headless", "numpy"]
 # ///
-"""trace.py가 뽑은 JSON -> 층별 DXF(mm) + 미리보기 PDF + 사진 겹침 검수 이미지.
+"""cleanup.py 결과(out/B?_clean.json) -> 층별 DXF(mm) + 미리보기 PDF + 사진 겹침 검수 이미지.
 
-실행: uv run cad.py   (out/B1.json, out/B2.json 필요)
+실행: python3 cleanup.py && uv run cad.py
 """
 
 import json
@@ -26,18 +26,13 @@ HERE = Path(__file__).parent
 OUT = HERE / "out"
 WALL_T = 0.40                                     # 지하 외벽 두께 (가정)
 
-# 실명: 사진(정방향 회전 후) 픽셀 좌표 -> 아래에서 m로 바꾼다
-LABELS = {
-    "B2": [("E/V홀", 745, 140), ("E/V", 760, 72), ("전기실", 1305, 113), ("발전기실", 1440, 113),
-           ("주차장", 877, 822)],
-    "B1": [("사무실", 565, 65), ("E/V홀", 790, 128), ("E/V", 805, 55), ("화장실", 1010, 95),
-           ("요금정산소", 355, 305), ("요금정산소", 350, 1335), ("주차장", 930, 867)],
-}
+from labels import LABELS  # noqa: E402  실명 (사진 픽셀 좌표)
 TITLES = {"B1": "지하1층 주차장 평면도", "B2": "지하2층 주차장 평면도"}
 SOURCE = {"B1": "IMG_6295", "B2": "IMG_6296"}
 
 LAYERS = [("A-WALL", 7, 50), ("A-LINE", 7, 25), ("A-PARK", 3, 18), ("A-PARK-H", 5, 18), ("S-COLM", 1, 25), ("A-RAMP", 5, 25),
-          ("A-STAIR", 4, 25), ("A-EVAC", 1, 35), ("A-TEXT", 7, 18), ("A-DIMS", 2, 13)]
+          ("A-STAIR", 4, 25), ("A-DOOR", 6, 18), ("A-EVAC", 1, 35), ("A-TEXT", 7, 18), ("A-DIMS", 2, 13),
+          ("S-GRID", 8, 13)]
 
 
 def px2m(d, px, py):
@@ -46,9 +41,46 @@ def px2m(d, px, py):
 
 
 def load(name):
-    d = json.load(open(OUT / f"{name}.json"))
+    d = json.load(open(OUT / f"{name}_clean.json"))
     d["labels"] = [(t, *px2m(d, x, y)) for t, x, y in LABELS[name]]
     return d
+
+
+def stair_lines(rect, tread=0.28, landing=1.2):
+    """계단실 상자 -> 두 갈래 계단(디딤판·가운데 벽·오름 화살표) 선분."""
+    x0, y0, x1, y1 = rect
+    out = []
+    if x1 - x0 >= y1 - y0:                              # 긴 쪽이 x
+        mid = (y0 + y1) / 2
+        out.append(((x0, mid), (x1 - landing, mid)))
+        x = x0 + tread
+        while x < x1 - landing:
+            out.append(((x, y0), (x, y1)))
+            x += tread
+        arrow = [((x0 + 0.3, (y0 + mid) / 2), (x1 - landing + 0.5, (y0 + mid) / 2)),
+                 ((x1 - landing + 0.5, (mid + y1) / 2), (x0 + 0.3, (mid + y1) / 2))]
+    else:
+        mid = (x0 + x1) / 2
+        out.append(((mid, y0), (mid, y1 - landing)))
+        y = y0 + tread
+        while y < y1 - landing:
+            out.append(((x0, y), (x1, y)))
+            y += tread
+        arrow = [(((x0 + mid) / 2, y0 + 0.3), ((x0 + mid) / 2, y1 - landing + 0.5)),
+                 (((mid + x1) / 2, y1 - landing + 0.5), ((mid + x1) / 2, y0 + 0.3))]
+    return out, arrow
+
+
+def door_geom(dr):
+    """여닫이문: 경첩, 문짝 끝, 닫힌 끝 (반지름 = 폭)."""
+    w = dr["a1"] - dr["a0"]
+    if dr["horizontal"]:
+        hinge = (dr["a0"], dr["at"])
+        leaf = (dr["a0"], dr["at"] + w)
+    else:
+        hinge = (dr["at"], dr["a0"])
+        leaf = (dr["at"] + w, dr["a0"])
+    return hinge, leaf, w
 
 
 def total(d):
@@ -102,7 +134,11 @@ def write_dxf(d, path):
         rx0, ry0, rx1, ry1 = c["rect"]
         msp.add_lwpolyline([(M(rx0), M(ry0)), (M(rx1), M(ry0)), (M(rx1), M(ry1)), (M(rx0), M(ry1))], close=True,
                            dxfattribs={"layer": "A-STAIR"})
-        msp.add_line((M(rx0), M(ry0)), (M(rx1), M(ry1)), dxfattribs={"layer": "A-STAIR"})
+        segs, arrow = stair_lines(c["rect"])
+        for (p, q) in segs:
+            msp.add_line((M(p[0]), M(p[1])), (M(q[0]), M(q[1])), dxfattribs={"layer": "A-STAIR"})
+        for (p, q) in arrow:
+            msp.add_line((M(p[0]), M(p[1])), (M(q[0]), M(q[1])), dxfattribs={"layer": "A-STAIR", "color": 1})
         msp.add_text(f"계단실{i}", height=500, dxfattribs={"layer": "A-TEXT", "style": "KOR"}).set_placement(
             (M((rx0 + rx1) / 2), M(ry0) - 700), align=TextEntityAlignment.MIDDLE_CENTER)
     for ax_, ay_, bx, by in d["route"]:
@@ -110,6 +146,29 @@ def write_dxf(d, path):
     for text, lx, ly in d["labels"]:
         msp.add_text(text, height=700, dxfattribs={"layer": "A-TEXT", "style": "KOR"}).set_placement(
             (M(lx), M(ly)), align=TextEntityAlignment.MIDDLE_CENTER)
+    for dr in d.get("doors", []):
+        hinge, leaf, w = door_geom(dr)
+        msp.add_line((M(hinge[0]), M(hinge[1])), (M(leaf[0]), M(leaf[1])), dxfattribs={"layer": "A-DOOR"})
+        msp.add_arc((M(hinge[0]), M(hinge[1])), M(w), 0, 90, dxfattribs={"layer": "A-DOOR"})
+    ov = {"dimtxt": 500, "dimasz": 300, "dimexe": 200, "dimexo": 200}
+    for name_, gx in d.get("grid_x", []):
+        msp.add_line((M(gx), M(y0) - 1500), (M(gx), M(y1) + 4500), dxfattribs={"layer": "S-GRID", "linetype": "CENTER"})
+        msp.add_circle((M(gx), M(y1) + 5200), 700, dxfattribs={"layer": "S-GRID"})
+        msp.add_text(name_, height=500, dxfattribs={"layer": "S-GRID", "style": "KOR"}).set_placement(
+            (M(gx), M(y1) + 5200), align=TextEntityAlignment.MIDDLE_CENTER)
+    for name_, gy in d.get("grid_y", []):
+        msp.add_line((M(x0) - 4500, M(gy)), (M(x1) + 1500, M(gy)), dxfattribs={"layer": "S-GRID", "linetype": "CENTER"})
+        msp.add_circle((M(x0) - 5200, M(gy)), 700, dxfattribs={"layer": "S-GRID"})
+        msp.add_text(name_, height=500, dxfattribs={"layer": "S-GRID", "style": "KOR"}).set_placement(
+            (M(x0) - 5200, M(gy)), align=TextEntityAlignment.MIDDLE_CENTER)
+    gxs = [g for _, g in d.get("grid_x", [])]
+    gys = [g for _, g in d.get("grid_y", [])]
+    for a_, b_ in zip(gxs, gxs[1:]):
+        msp.add_linear_dim(base=(0, M(y1) + 2500), p1=(M(a_), M(y1)), p2=(M(b_), M(y1)), dimstyle="EZDXF",
+                           override=ov, dxfattribs={"layer": "A-DIMS"}).render()
+    for a_, b_ in zip(gys, gys[1:]):
+        msp.add_linear_dim(base=(M(x0) - 2500, 0), p1=(M(x0), M(a_)), p2=(M(x0), M(b_)), angle=90, dimstyle="EZDXF",
+                           override=ov, dxfattribs={"layer": "A-DIMS"}).render()
     # 전체 치수
     dim = msp.add_linear_dim(base=(M(x0), M(y0) - 3000), p1=(M(x0), M(y0)), p2=(M(x1), M(y0)),
                              dimstyle="EZDXF", override={"dimtxt": 700, "dimasz": 400, "dimexe": 300, "dimexo": 300},
@@ -147,9 +206,26 @@ def preview(d, ax):
     for i, c in enumerate(d["cores"], 1):
         rx0, ry0, rx1, ry1 = c["rect"]
         ax.add_patch(Rectangle((rx0, ry0), rx1 - rx0, ry1 - ry0, fc="#e0f4f4", ec="#00808a", lw=0.8))
-        ax.plot([rx0, rx1], [ry0, ry1], color="#00808a", lw=0.5)
+        segs, arrow = stair_lines(c["rect"])
+        for (p, q) in segs:
+            ax.plot([p[0], q[0]], [p[1], q[1]], color="#00808a", lw=0.35)
+        for (p, q) in arrow:
+            ax.annotate("", xy=q, xytext=p, arrowprops=dict(arrowstyle="-|>", lw=0.5, color="#c00000"))
         ax.text((rx0 + rx1) / 2, (ry0 + ry1) / 2, f"계단실{i}", ha="center", va="center", fontsize=5.5,
                 bbox=dict(fc="white", ec="none", pad=0.3))
+    from matplotlib.patches import Arc
+    for dr in d.get("doors", []):
+        hinge, leaf, w = door_geom(dr)
+        ax.plot([hinge[0], leaf[0]], [hinge[1], leaf[1]], color="#7a1f7a", lw=0.6)
+        ax.add_patch(Arc(hinge, 2 * w, 2 * w, theta1=0, theta2=90, color="#7a1f7a", lw=0.4))
+    for name_, gx in d.get("grid_x", []):
+        ax.plot([gx, gx], [y0 - 1.0, y1 + 2.2], color="#888888", lw=0.3, ls=(0, (8, 3, 2, 3)))
+        ax.add_patch(matplotlib.patches.Circle((gx, y1 + 2.9), 0.7, fc="white", ec="k", lw=0.5))
+        ax.text(gx, y1 + 2.9, name_, ha="center", va="center", fontsize=4.5)
+    for name_, gy in d.get("grid_y", []):
+        ax.plot([x0 - 2.2, x1 + 1.0], [gy, gy], color="#888888", lw=0.3, ls=(0, (8, 3, 2, 3)))
+        ax.add_patch(matplotlib.patches.Circle((x0 - 2.9, gy), 0.7, fc="white", ec="k", lw=0.5))
+        ax.text(x0 - 2.9, gy, name_, ha="center", va="center", fontsize=4.5)
     for ax_, ay_, bx, by in d["route"]:
         ax.plot([ax_, bx], [ay_, by], color="#d00000", lw=0.9, ls=(0, (6, 3)), alpha=0.8)
     for text, lx, ly in d["labels"]:
@@ -162,7 +238,7 @@ def preview(d, ax):
     ax.annotate("", xy=(x0 - 3.0, y1), xytext=(x0 - 3.0, y0), arrowprops=dict(arrowstyle="<->", lw=0.6))
     ax.text(x0 - 4.4, (y0 + y1) / 2, f"{(y1 - y0) * 1000:,.0f}", ha="center", va="center", rotation=90, fontsize=6.5)
     ax.set_xlim(x0 - 7, x1 + 3)
-    ax.set_ylim(y0 - 8, y1 + 3)
+    ax.set_ylim(y0 - 8, y1 + 5)
     ax.set_aspect("equal")
     ax.axis("off")
 
@@ -206,7 +282,7 @@ def main():
                      fontsize=8.5, color="#444444")
             fig.text(0.03, 0.03, "축척 근거: 주차칸 2.3 x 5.0 m (구 주차장법 일반형)에 맞춤. 같은 축 안의 깊이/폭 비 2.17로 확인, "
                                  "차로 폭 약 6.0 m. 안내도 그림을 따라 그린 것이라 실측 도면과 ±2% 안팎 차이가 있을 수 있습니다. "
-                                 "외벽 두께 400은 가정.", fontsize=7, color="#444444")
+                                 "외벽 두께 400·기둥 600 x 600은 가정. 주차칸은 2300 x 5000 규격으로 정렬.", fontsize=7, color="#444444")
             pdf.savefig(fig)
             plt.close(fig)
             print(d["name"], "stalls", total(d), "outline", [round(v, 2) for v in d["outline"]])
