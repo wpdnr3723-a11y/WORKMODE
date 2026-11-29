@@ -175,12 +175,12 @@ def overlay(d, path):
 
     def P(x, y):
         return int(round(x * ax_)), int(round(H - y * ay_))
+    for a0, b0, a1, b1 in d["lines"]:
+        cv2.line(img, P(a0, b0), P(a1, b1), (255, 0, 255), 1)
     for sx0, sy0, sx1, sy1 in d["stalls"]:
-        cv2.rectangle(img, P(sx0, sy1), P(sx1, sy0), (0, 170, 0), 2)
+        cv2.rectangle(img, P(sx0, sy1), P(sx1, sy0), (0, 170, 0), 3)
     for sx0, sy0, sx1, sy1 in d.get("stalls_handicap", []):
         cv2.rectangle(img, P(sx0, sy1), P(sx1, sy0), (220, 120, 0), 3)
-    for a0, b0, a1, b1 in d["lines"]:
-        cv2.line(img, P(a0, b0), P(a1, b1), (255, 0, 255), 2)
     for cx, cy, w, h in d["columns"]:
         cv2.rectangle(img, P(cx - w / 2, cy + h / 2), P(cx + w / 2, cy - h / 2), (0, 0, 255), -1)
     for poly in d["ramps"]:

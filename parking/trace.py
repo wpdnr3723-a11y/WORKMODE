@@ -21,6 +21,7 @@ import cv2
 import numpy as np
 
 STALL_W, STALL_D = 2.3, 5.0
+DEBUG = False
 # 사진 속 글자 상자 위치 (정방향 회전 후 px). 기둥으로 오인하지 않게 뺀다.
 TEXT_PX = {"B2": [(745, 140), (877, 822), (1305, 113), (1440, 113)],
            "B1": [(565, 65), (930, 867), (790, 128), (355, 305), (350, 1335)]}
@@ -265,31 +266,53 @@ def main(path, name, out_json):
             for a_, b_ in zip(ls, ls[1:]):
                 r = (b_ - a_) / one
                 wide = 1.3 < r < 1.65
-                if not (0.85 < r < 1.15 or wide):
+                k = round(r)
+                multi = k in (2, 3) and abs(r - k) < 0.15
+                if not (0.85 < r < 1.15 or wide or multi):
                     continue
-                q0, q1 = int(a_ + 3), int(b_ - 3)
-                # 양옆 경계선이 있어야 칸
-                if along == 1:
-                    side = [(edges[q0:q1, max(0, p0 - 7):p0 + 1] > 0).any(1).mean(),
-                            (edges[q0:q1, p0 + plen - 1:p0 + plen + 7] > 0).any(1).mean()]
-                    cand = (p0, q0, plen, q1 - q0)
-                else:
-                    side = [(edges[max(0, p0 - 7):p0 + 1, q0:q1] > 0).any(0).mean(),
-                            (edges[p0 + plen - 1:p0 + plen + 7, q0:q1] > 0).any(0).mean()]
-                    cand = (q0, p0, q1 - q0, plen)
-                if min(side) < 0.6:
-                    continue
-                inner = dark[cand[1] + 3:cand[1] + cand[3] - 3, cand[0] + 3:cand[0] + cand[2] - 3]
-                if inner.size == 0 or (inner > 0).mean() > 0.35:      # 램프·채움 영역 제외
-                    continue
-                if any(overlaps(cand, e) for e in cells):
-                    continue
-                if wide and not has_symbol(cand):          # 기호 없는 넓은 칸 = 가려진 경계를 건너뛴 것
-                    continue
-                cells.append(cand)
-                if wide:
-                    handicap.add(cand)
-                new += 1
+                subs = [(a_, b_)]
+                if multi:
+                    # 가운데 경계선이 빨간 글자 등에 가려진 경우: 토막이라도 보이거나 빨강에 덮여 있어야 나눈다
+                    step = (b_ - a_) / k
+                    ok = True
+                    for j in range(1, k):
+                        pos = int(round(a_ + j * step))
+                        if along == 1:
+                            e_ = (edges[pos - 3:pos + 4, p0 + 4:p0 + plen - 4] > 0).any(0).mean()
+                            r_ = (red[pos - 3:pos + 4, p0 + 4:p0 + plen - 4] > 0).any(0).mean()
+                        else:
+                            e_ = (edges[p0 + 4:p0 + plen - 4, pos - 3:pos + 4] > 0).any(1).mean()
+                            r_ = (red[p0 + 4:p0 + plen - 4, pos - 3:pos + 4] > 0).any(1).mean()
+                        if not (e_ > 0.25 or (e_ + r_) > 0.5):
+                            ok = False
+                    if not ok:
+                        continue
+                    subs = [(a_ + j * step, a_ + (j + 1) * step) for j in range(k)]
+                    wide = False
+                for sa, sb in subs:
+                    q0, q1 = int(sa + 3), int(sb - 3)
+                    # 양옆 경계선이 있어야 칸 (빨간 동선이 덮은 경계도 인정)
+                    if along == 1:
+                        side = [(edges[q0:q1, max(0, p0 - 7):p0 + 1] > 0).any(1).mean(),
+                                (edges[q0:q1, p0 + plen - 1:p0 + plen + 7] > 0).any(1).mean()]
+                        cand = (p0, q0, plen, q1 - q0)
+                    else:
+                        side = [(edges[max(0, p0 - 7):p0 + 1, q0:q1] > 0).any(0).mean(),
+                                (edges[p0 + plen - 1:p0 + plen + 7, q0:q1] > 0).any(0).mean()]
+                        cand = (q0, p0, q1 - q0, plen)
+                    if min(side) < 0.6:
+                        continue
+                    inner = dark[cand[1] + 3:cand[1] + cand[3] - 3, cand[0] + 3:cand[0] + cand[2] - 3]
+                    if inner.size == 0 or (inner > 0).mean() > 0.35:      # 램프·채움 영역 제외
+                        continue
+                    if any(overlaps(cand, e) for e in cells):
+                        continue
+                    if wide and not has_symbol(cand):          # 기호 없는 넓은 칸 = 가려진 경계를 건너뛴 것
+                        continue
+                    cells.append(cand)
+                    if wide:
+                        handicap.add(cand)
+                    new += 1
         return new
 
     hsv_ = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
@@ -304,6 +327,57 @@ def main(path, name, out_json):
         return pale[sl].sum() >= 120 and vivid[sl].sum() < 30
 
     rebuilt = rebuild([c for c in cells if c[2] > c[3]], 1) + rebuild([c for c in cells if c[3] > c[2]], 0)
+
+    # 등을 맞댄 짝 칸: 한쪽만 잡혔고 다른 쪽 경계선이 빨간 글자에 가려진 경우
+    def evid(x0_, x1_, y_, horizontal):
+        y_ = int(round(y_))
+        if horizontal:
+            e_ = (edges[y_ - 3:y_ + 4, int(x0_) + 4:int(x1_) - 4] > 0).any(0).mean()
+            r_ = (red[y_ - 3:y_ + 4, int(x0_) + 4:int(x1_) - 4] > 0).any(0).mean()
+        else:
+            e_ = (edges[int(x0_) + 4:int(x1_) - 4, y_ - 3:y_ + 4] > 0).any(1).mean()
+            r_ = (red[int(x0_) + 4:int(x1_) - 4, y_ - 3:y_ + 4] > 0).any(1).mean()
+        return e_, e_ + r_
+
+    mirrored = 0
+    for c in list(cells):
+        x, y, w, h = c
+        horizontal = w > h                         # 깊이가 x: 짝은 x 방향 옆
+        for sgn in (-1, 1):
+            if horizontal:
+                cand = (x + sgn * (w + 6), y, w, h)
+            else:
+                cand = (x, y + sgn * (h + 6), w, h)
+            # 같은 열의 기존 칸 위치·폭에 맞춘다
+            if horizontal:
+                same = [e for e in cells if abs(e[0] - cand[0]) < 12 and abs(e[2] - cand[2]) < 10 and e[2] > e[3]]
+                if same:
+                    cand = (int(np.median([e[0] for e in same])), y, int(np.median([e[2] for e in same])), h)
+            else:
+                same = [e for e in cells if abs(e[1] - cand[1]) < 12 and abs(e[3] - cand[3]) < 10 and e[3] > e[2]]
+                if same:
+                    cand = (x, int(np.median([e[1] for e in same])), w, int(np.median([e[3] for e in same])))
+            cx, cy, cw, ch = cand
+            if cx < 2 or cy < 2 or cx + cw > W - 2 or cy + ch > H - 2:
+                continue
+            if any(overlaps(cand, e) for e in cells):
+                continue
+            if horizontal:
+                top, bot = evid(cx, cx + cw, cy - 3, True), evid(cx, cx + cw, cy + ch + 3, True)
+                outer = evid(cy, cy + ch, cx - 3 if sgn < 0 else cx + cw + 3, False)
+            else:
+                top, bot = evid(cy, cy + ch, cx - 3, False), evid(cy, cy + ch, cx + cw + 3, False)
+                outer = evid(cx, cx + cw, cy - 3 if sgn < 0 else cy + ch + 3, True)
+            # 위·아래 중 하나는 실제 선이 보여야 하고, 다른 하나는 선이거나 빨강에 가려져 있어야
+            if max(top[0], bot[0]) < 0.6 or min(top[1], bot[1]) < 0.6 or outer[1] < 0.6:
+                continue
+            inner = dark[cy + 3:cy + ch - 3, cx + 3:cx + cw - 3]
+            if inner.size == 0 or (inner > 0).mean() > 0.35:
+                continue
+            cells.append(cand)
+            mirrored += 1
+            if DEBUG:
+                print("  mirror", cand, "from", c)
     def is_x_box(c):
         """X 표시(샤프트·E/V)는 대각선이 둘. 주차칸은 하나."""
         x, y, w, h = c
@@ -323,6 +397,8 @@ def main(path, name, out_json):
     keep_cells = []
     for c in cells:
         if is_x_box(c) or crossed(c):
+            if DEBUG:
+                print("  drop", c, "x" if is_x_box(c) else "crossed")
             continue                                     # 넓은 칸: 기호 있으면 장애인 칸, 없으면 칸 아님
         ref = c[3] if c[2] > c[3] else c[2]
         if ref + 6 > 1.3 * (py_w if c[2] > c[3] else px_d * STALL_W / STALL_D):
@@ -340,7 +416,9 @@ def main(path, name, out_json):
 
     # ---- 램프 (검게 칠하거나 촘촘히 빗금친 영역)
     gray_ = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    solid = ((gray_ < 110) & (cv2.cvtColor(img, cv2.COLOR_BGR2HSV)[..., 1] < 90)).astype(np.uint8) * 255
+    bg = cv2.GaussianBlur(cv2.morphologyEx(gray_, cv2.MORPH_CLOSE, np.ones((181, 181), np.uint8)), (0, 0), 25)
+    solid = ((gray_.astype(np.float32) < bg * 0.5) &
+             (cv2.cvtColor(img, cv2.COLOR_BGR2HSV)[..., 1] < 90)).astype(np.uint8) * 255   # 주변보다 확실히 어두운 곳
     solid = cv2.morphologyEx(solid, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
     solid = cv2.morphologyEx(solid, cv2.MORPH_OPEN, np.ones((11, 11), np.uint8))
     n, lab, st, _ = cv2.connectedComponentsWithStats(solid, 8)
@@ -357,6 +435,9 @@ def main(path, name, out_json):
     for c in cnts:
         x, y, w, h = cv2.boundingRect(c)
         if cv2.contourArea(c) > 3000 and w > 2.5 * h:
+            hull = cv2.convexHull(c)
+            if cv2.contourArea(hull) - cv2.contourArea(c) < 0.12 * cv2.contourArea(c):
+                c = hull                                   # 작은 홈은 메운다 (ㄱ자 램프는 그대로)
             poly = cv2.approxPolyDP(c, 5, True).reshape(-1, 2)
             ramps.append([[px / ax, (H - py) / ay] for px, py in poly])
             cv2.drawContours(ramp_mask, [c], -1, 255, -1)
@@ -472,6 +553,15 @@ def main(path, name, out_json):
         if t > 5:
             route.append([X(at), Y(a0), X(at), Y(a1)])
 
+    # 램프 꼭짓점을 외벽 안쪽(0.3 m)으로 눌러 벽선 토막을 정리
+    lo_x, lo_y, hi_x, hi_y = outline[0] + 0.3, outline[1] + 0.3, outline[2] - 0.3, outline[3] - 0.3
+    clean = []
+    for poly in ramps:
+        pts = np.array([[min(max(px, lo_x), hi_x), min(max(py, lo_y), hi_y)] for px, py in poly], np.float32)
+        pts = cv2.approxPolyDP((pts * 100).reshape(-1, 1, 2).astype(np.int32), 25, True).reshape(-1, 2) / 100.0
+        clean.append(pts.round(3).tolist())
+    ramps = clean
+
     data = dict(name=name, image=path, quad=quad, size_px=[W, H], px_per_m=[ax, ay],
                 stall_pitch_px={"width_y": float(py_w), "depth_x": float(px_d)}, check=check,
                 aisle_note="", outline=outline, stalls=stalls, stalls_handicap=stalls_h, lines=lines, columns=columns,
@@ -479,7 +569,7 @@ def main(path, name, out_json):
     json.dump(data, open(out_json, "w"), ensure_ascii=False, indent=1)
     cv2.imwrite(out_json.replace(".json", "_rot.png"), img)
     print(f"{name}: {W}x{H}px, {ax:.2f}/{ay:.2f} px/m (x/y), outline {outline[2] - outline[0]:.1f} x "
-          f"{outline[3] - outline[1]:.1f} m, stalls {len(stalls)}+{len(stalls_h)} (rebuilt {rebuilt}), lines {len(lines)}, columns {len(columns)}, "
+          f"{outline[3] - outline[1]:.1f} m, stalls {len(stalls)}+{len(stalls_h)} (rebuilt {rebuilt}, mirrored {mirrored}), lines {len(lines)}, columns {len(columns)}, "
           f"ramps {len(ramps)}, filled {added}, cores {len(core_out)}, route {len(route)}, check {check}")
 
 
