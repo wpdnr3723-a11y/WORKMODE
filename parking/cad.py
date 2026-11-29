@@ -31,7 +31,7 @@ TITLES = {"B1": "지하1층 주차장 평면도", "B2": "지하2층 주차장 �
 SOURCE = {"B1": "IMG_6306 (원본 IMG_6295)", "B2": "IMG_6305 (원본 IMG_6296)"}
 
 LAYERS = [("A-WALL", 7, 50), ("A-LINE", 7, 25), ("A-PARK", 3, 18), ("A-PARK-H", 5, 18), ("S-COLM", 1, 25), ("A-RAMP", 5, 25),
-          ("A-STAIR", 4, 25), ("A-DOOR", 6, 18), ("A-WALL-INT", 7, 35), ("A-EQPM", 5, 25), ("A-SHAFT", 8, 18), ("A-PLUM", 4, 18), ("A-EVAC", 1, 35), ("A-TEXT", 7, 18), ("A-DIMS", 2, 13),
+          ("A-STAIR", 4, 25), ("A-DOOR", 6, 18), ("A-WALL-INT", 7, 35), ("A-BOOTH", 30, 25), ("A-EQPM", 5, 25), ("A-SHAFT", 8, 18), ("A-PLUM", 4, 18), ("A-EVAC", 1, 35), ("A-TEXT", 7, 18), ("A-DIMS", 2, 13),
           ("S-GRID", 8, 13)]
 
 
@@ -75,19 +75,59 @@ def stair_lines(rect, tread=0.28, landing=1.2):
     return out, arrow
 
 
-def door_geom(dr):
-    """여닫이문: 경첩, 문짝 끝, 반지름(=폭), 호 각도. swing: 실 쪽(+/-)."""
+def door_leaves(dr):
+    """문짝 목록 [(경첩, 문짝 끝, 반지름, 호 각도)]. single: 한 짝(a0 쪽 경첩), double: 양쪽 경첩 두 짝."""
+    import math
     w = dr["a1"] - dr["a0"]
     s_ = dr.get("swing", 1)
+    leaves = []
+    hinges = [(dr["a0"], w, 1)] if dr.get("kind", "single") == "single" else [(dr["a0"], w / 2, 1), (dr["a1"], w / 2, -1)]
+    for a, r, toward in hinges:
+        if dr["horizontal"]:
+            hinge = (a, dr["at"])
+            leaf = (a, dr["at"] + s_ * r)
+            closed = 0 if toward > 0 else 180
+            opened = 90 if s_ > 0 else 270
+        else:
+            hinge = (dr["at"], a)
+            leaf = (dr["at"] + s_ * r, a)
+            closed = 90 if toward > 0 else 270
+            opened = 0 if s_ > 0 else 180
+        a1, a2 = sorted([closed, opened])
+        if a2 - a1 > 180:
+            a1, a2 = a2, a1 + 360
+        leaves.append((hinge, leaf, r, (a1 % 360, a2 % 360 if a2 % 360 else 360)))
+    return leaves
+
+
+def door_opening(dr, t=0.6):
+    from shapely.geometry import box
     if dr["horizontal"]:
-        hinge = (dr["a0"], dr["at"])
-        leaf = (dr["a0"], dr["at"] + s_ * w)
-        ang = (0, 90) if s_ > 0 else (270, 360)
-    else:
-        hinge = (dr["at"], dr["a0"])
-        leaf = (dr["at"] + s_ * w, dr["a0"])
-        ang = (0, 90) if s_ > 0 else (90, 180)
-    return hinge, leaf, w, ang
+        return box(dr["a0"], dr["at"] - t / 2, dr["a1"], dr["at"] + t / 2)
+    return box(dr["at"] - t / 2, dr["a0"], dr["at"] + t / 2, dr["a1"])
+
+
+def booth_prims(b):
+    """요금정산소: 둥근 끝 아일랜드, 부스, 차단기 기둥·팔, 정산기."""
+    import math
+    x0, y0, x1, y1 = b["island"]
+    r = (y1 - y0) / 2
+    pts = []
+    for i in range(13):                                  # 오른쪽 반원
+        a = -math.pi / 2 + i * math.pi / 12
+        pts.append((x1 - r + r * math.cos(a), (y0 + y1) / 2 + r * math.sin(a)))
+    for i in range(13):                                  # 왼쪽 반원
+        a = math.pi / 2 + i * math.pi / 12
+        pts.append((x0 + r + r * math.cos(a), (y0 + y1) / 2 + r * math.sin(a)))
+    polys = [("A-BOOTH", pts, True)]
+    bx0, by0, bx1, by1 = b["booth"]
+    polys.append(("A-BOOTH", [(bx0, by0), (bx1, by0), (bx1, by1), (bx0, by1)], True))
+    polys.append(("A-BOOTH", [(bx0 + 0.1, by0 + 0.1), (bx1 - 0.1, by0 + 0.1), (bx1 - 0.1, by1 - 0.1), (bx0 + 0.1, by1 - 0.1)], True))
+    for px, py0, py1 in b["posts"]:                       # 차단기 팔
+        polys.append(("A-BOOTH", [(px, py0), (px, py1)], False))
+    for mx, my in b["machines"]:                          # 정산기·차단기 몸체
+        polys.append(("A-BOOTH", [(mx - 0.22, my - 0.22), (mx + 0.22, my - 0.22), (mx + 0.22, my + 0.22), (mx - 0.22, my + 0.22)], True))
+    return polys
 
 
 def wall_polys(d):
@@ -99,6 +139,8 @@ def wall_polys(d):
     u = unary_union(geoms) if geoms else None
     if u is None or u.is_empty:
         return []
+    for dr in d.get("doors", []):
+        u = u.difference(door_opening(dr))
     return [u] if u.geom_type == "Polygon" else list(u.geoms)
 
 
@@ -189,7 +231,7 @@ def write_dxf(d, path):
                            dxfattribs={"layer": "A-PARK-H"})
         msp.add_text("장애인", height=350, dxfattribs={"layer": "A-PARK-H", "style": "KOR"}).set_placement(
             (M((sx0 + sx1) / 2), M((sy0 + sy1) / 2)), align=TextEntityAlignment.MIDDLE_CENTER)
-    for cx, cy, w, h in d["columns"]:
+    for cx, cy, w, h, *_ in d["columns"]:
         pts = [(M(cx - w / 2), M(cy - h / 2)), (M(cx + w / 2), M(cy - h / 2)), (M(cx + w / 2), M(cy + h / 2)),
                (M(cx - w / 2), M(cy + h / 2))]
         msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": "S-COLM"})
@@ -221,9 +263,22 @@ def write_dxf(d, path):
         msp.add_text(text, height=700, dxfattribs={"layer": "A-TEXT", "style": "KOR"}).set_placement(
             (M(lx), M(ly)), align=TextEntityAlignment.MIDDLE_CENTER)
     for dr in d.get("doors", []):
-        hinge, leaf, w, ang = door_geom(dr)
-        msp.add_line((M(hinge[0]), M(hinge[1])), (M(leaf[0]), M(leaf[1])), dxfattribs={"layer": "A-DOOR"})
-        msp.add_arc((M(hinge[0]), M(hinge[1])), M(w), ang[0], ang[1], dxfattribs={"layer": "A-DOOR"})
+        for hinge, leaf, w, ang in door_leaves(dr):
+            msp.add_line((M(hinge[0]), M(hinge[1])), (M(leaf[0]), M(leaf[1])), dxfattribs={"layer": "A-DOOR"})
+            msp.add_arc((M(hinge[0]), M(hinge[1])), M(w), ang[0], ang[1], dxfattribs={"layer": "A-DOOR"})
+    for b in d.get("booths", []):
+        for layer, pts, closed in booth_prims(b):
+            msp.add_lwpolyline([(M(x), M(y)) for x, y in pts], close=closed, dxfattribs={"layer": layer})
+        bx0, by0, bx1, by1 = b["island"]
+        msp.add_text("요금정산소", height=450, dxfattribs={"layer": "A-TEXT", "style": "KOR"}).set_placement(
+            (M((bx0 + bx1) / 2), M(by0) - 700), align=TextEntityAlignment.MIDDLE_CENTER)
+    for r in d.get("rooms_extra", []):
+        rx0, ry0, rx1, ry1 = r["rect"]
+        msp.add_text(r["text"], height=450 if len(r["text"]) > 4 else 600, dxfattribs={"layer": "A-TEXT", "style": "KOR"}).set_placement(
+            (M((rx0 + rx1) / 2), M((ry0 + ry1) / 2)), align=TextEntityAlignment.MIDDLE_CENTER)
+    for px0, py0, px1, py1 in d.get("pads", []):
+        msp.add_lwpolyline([(M(px0), M(py0)), (M(px1), M(py0)), (M(px1), M(py1)), (M(px0), M(py1))], close=True,
+                           dxfattribs={"layer": "A-EQPM"})
     sp, stx = symbol_prims(d)
     for layer, pts, closed in sp:
         msp.add_lwpolyline([(M(x), M(y)) for x, y in pts], close=closed, dxfattribs={"layer": layer})
@@ -283,7 +338,7 @@ def preview(d, ax):
     for sx0, sy0, sx1, sy1 in d.get("stalls_handicap", []):
         ax.add_patch(Rectangle((sx0, sy0), sx1 - sx0, sy1 - sy0, fc="#e3ecfb", ec="#1f4e9c", lw=0.6))
         ax.text((sx0 + sx1) / 2, (sy0 + sy1) / 2, "장애인", ha="center", va="center", fontsize=3.5, color="#1f4e9c")
-    for cx, cy, w, h in d["columns"]:
+    for cx, cy, w, h, *_ in d["columns"]:
         ax.add_patch(Rectangle((cx - w / 2, cy - h / 2), w, h, fc="#c00000", ec="none"))
     for poly in d["ramps"]:
         ax.add_patch(MPoly(poly, closed=True, fc="#dde6f5", ec="#1f4e9c", lw=0.8, hatch="////"))
@@ -302,9 +357,20 @@ def preview(d, ax):
                 bbox=dict(fc="white", ec="none", pad=0.3))
     from matplotlib.patches import Arc
     for dr in d.get("doors", []):
-        hinge, leaf, w, ang = door_geom(dr)
-        ax.plot([hinge[0], leaf[0]], [hinge[1], leaf[1]], color="#7a1f7a", lw=0.6)
-        ax.add_patch(Arc(hinge, 2 * w, 2 * w, theta1=ang[0], theta2=ang[1], color="#7a1f7a", lw=0.4))
+        for hinge, leaf, w, ang in door_leaves(dr):
+            ax.plot([hinge[0], leaf[0]], [hinge[1], leaf[1]], color="#7a1f7a", lw=0.6)
+            ax.add_patch(Arc(hinge, 2 * w, 2 * w, theta1=ang[0], theta2=ang[1], color="#7a1f7a", lw=0.4))
+    for b in d.get("booths", []):
+        for layer, pts, closed in booth_prims(b):
+            ax.add_patch(MPoly(pts, closed=closed, fc="none", ec="#8a5a00", lw=0.5))
+        bx0, by0, bx1, by1 = b["island"]
+        ax.text((bx0 + bx1) / 2, by0 - 0.8, "요금정산소", ha="center", va="center", fontsize=5, color="#8a5a00")
+    for r in d.get("rooms_extra", []):
+        rx0, ry0, rx1, ry1 = r["rect"]
+        ax.text((rx0 + rx1) / 2, (ry0 + ry1) / 2, r["text"], ha="center", va="center", fontsize=4.2 if len(r["text"]) > 4 else 6,
+                weight="bold", bbox=dict(fc="white", ec="none", pad=0.3))
+    for px0, py0, px1, py1 in d.get("pads", []):
+        ax.add_patch(Rectangle((px0, py0), px1 - px0, py1 - py0, fc="none", ec="#1f4e9c", lw=0.5))
     from matplotlib.path import Path as MPath
     from matplotlib.patches import PathPatch
     for poly in wall_polys(d):                           # 벽 (안쪽 구멍 유지)
@@ -359,7 +425,7 @@ def overlay(d, path):
         cv2.rectangle(img, P(sx0, sy1), P(sx1, sy0), (0, 170, 0), 3)
     for sx0, sy0, sx1, sy1 in d.get("stalls_handicap", []):
         cv2.rectangle(img, P(sx0, sy1), P(sx1, sy0), (220, 120, 0), 3)
-    for cx, cy, w, h in d["columns"]:
+    for cx, cy, w, h, *_ in d["columns"]:
         cv2.rectangle(img, P(cx - w / 2, cy + h / 2), P(cx + w / 2, cy - h / 2), (0, 0, 255), -1)
     for poly in d["ramps"]:
         cv2.polylines(img, [np.array([P(*p) for p in poly], np.int32)], True, (255, 120, 0), 3)

@@ -1,3 +1,7 @@
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["opencv-python-headless>=4.8", "numpy"]
+# ///
 """trace.py 결과(out/B?.json)를 도면답게 정리 -> out/B?_clean.json
 
 1. 주차칸: 같은 열(스택)을 2300 x 5000 (장애인 3300 x 5000) 규격으로 맞추고,
@@ -8,7 +12,7 @@
 4. 문: 실 영역 벽의 0.8~1.8 m 틈에 여닫이문 기호.
 5. 격자: 기둥이 3개 이상 놓인 선을 주 격자로 X1.., Y1.. 번호.
 
-실행: python3 cleanup.py   (표준 라이브러리만 사용)
+실행: uv run cleanup.py
 """
 
 import json
@@ -179,6 +183,109 @@ def columns(detected, blocks, stalls, outline):
     return sorted(pts), major_x, major_y
 
 
+def probe_columns(name, pts, d):
+    """기둥 자리마다 사진에서 속 빈 사각형(기둥 기호)을 찾아 바깥 크기를 잰다. 못 찾으면 None."""
+    import cv2
+    import numpy as np
+    img = cv2.imread(str(OUT / f"{name}_rot.png"), 0)
+    if img is None:
+        return [None] * len(pts)
+    ax, ay = d["px_per_m"]
+    H = d["size_px"][1]
+    bg = cv2.GaussianBlur(cv2.morphologyEx(img, cv2.MORPH_CLOSE, np.ones((31, 31), np.uint8)), (0, 0), 9)
+    dark = (img.astype(np.float32) < bg * 0.72).astype(np.uint8)
+    out = []
+    for x, y in pts:
+        px, py = int(round(x * ax)), int(round(H - y * ay))
+        r = 26
+        win = dark[max(0, py - r):py + r, max(0, px - r):px + r]
+        if win.size == 0:
+            out.append(None)
+            continue
+        n, lab, st_, cen = cv2.connectedComponentsWithStats(1 - win, 4)
+        best = None
+        for i in range(1, n):
+            bx, by, bw, bh, a = st_[i]
+            if not (3 <= bw <= 32 and 3 <= bh <= 24 and a / (bw * bh) > 0.6):
+                continue
+            if bx == 0 or by == 0 or bx + bw >= win.shape[1] or by + bh >= win.shape[0]:
+                continue
+            ring = win[max(0, by - 3):by + bh + 3, max(0, bx - 3):bx + bw + 3]
+            inner = np.zeros_like(ring)
+            inner[3:3 + bh, 3:3 + bw] = 1
+            if ring[inner == 0].mean() < 0.75:                       # 둘레가 거의 다 검어야 기둥 기호
+                continue
+            dist = (bx + bw / 2 - r) ** 2 + (by + bh / 2 - r) ** 2
+            if best is None or dist < best[0]:
+                best = (dist, bx, by, bw, bh)
+        if best is None or best[0] > 22 ** 2:
+            out.append(None)
+            continue
+        _, bx, by, bw, bh = best
+        t = 3                                                          # 선 굵기 (px)
+        cx = (max(0, px - r) + bx + bw / 2) / ax
+        cy = (H - (max(0, py - r) + by + bh / 2)) / ay
+        out.append((cx, cy, (bw + 2 * t) / ax, (bh + 2 * t) / ay))
+    return out
+
+
+def scan_columns(name, d, stalls):
+    """사진 전체에서 기둥 기호(속 빈 작은 사각형)를 찾아 위치·바깥 크기를 그대로 쓴다 (m)."""
+    import cv2
+    import numpy as np
+    img = cv2.imread(str(OUT / f"{name}_rot.png"), 0)
+    ax, ay = d["px_per_m"]
+    H, W = img.shape
+    bg = cv2.GaussianBlur(cv2.morphologyEx(img, cv2.MORPH_CLOSE, np.ones((31, 31), np.uint8)), (0, 0), 9)
+    dark = (img.astype(np.float32) < bg * 0.72).astype(np.uint8)
+    n, lab, st_, _ = cv2.connectedComponentsWithStats(1 - dark, 4)
+    ox0, oy0, ox1, oy1 = d["outline"]
+    out = []
+    for i in range(1, n):
+        bx, by, bw, bh, a = st_[i]
+        if not (4 <= bw <= 34 and 3 <= bh <= 22 and a / (bw * bh) > 0.7 and 0.6 <= bw / bh <= 4.5):
+            continue
+        y0_, y1_, x0_, x1_ = max(0, by - 3), min(H, by + bh + 3), max(0, bx - 3), min(W, bx + bw + 3)
+        ring = dark[y0_:y1_, x0_:x1_].copy()
+        ring[by - y0_:by - y0_ + bh, bx - x0_:bx - x0_ + bw] = 2
+        edge = ring[ring != 2]
+        if edge.size == 0 or edge.mean() < 0.8:
+            continue
+        # 둘레 바깥은 대체로 밝아야 (선이 교차하는 칸 모서리 제외)
+        o0, o1, q0, q1 = max(0, by - 7), min(H, by + bh + 7), max(0, bx - 7), min(W, bx + bw + 7)
+        outer = dark[o0:o1, q0:q1].copy()
+        outer[max(0, by - 3 - o0):by + bh + 3 - o0, max(0, bx - 3 - q0):bx + bw + 3 - q0] = 0
+        if outer.mean() > 0.35:
+            continue
+        cx, cy = (bx + bw / 2) / ax, (H - (by + bh / 2)) / ay
+        if not (ox0 + 0.3 < cx < ox1 - 0.3 and oy0 + 0.3 < cy < oy1 - 0.3):
+            continue
+        if any(s_[0] + 0.1 < cx < s_[2] - 0.1 and s_[1] + 0.1 < cy < s_[3] - 0.1 for s_ in stalls):
+            continue
+        out.append((cx, cy, (bw + 6) / ax, (bh + 6) / ay))
+    return out
+
+
+def column_sizes(pts, detected, line_px_m, probed=None):
+    """기둥마다 크기: 사진에서 잡힌 기둥(1 m 안)의 바깥 크기, 없으면 같은 행의 중앙값. 0.05 m 단위."""
+    det = [(c[0], c[1], c[2] + 2 * line_px_m[0], c[3] + 2 * line_px_m[1]) for c in detected]
+    out = []
+    for i, (x, y) in enumerate(pts):
+        pr = probed[i] if probed else None
+        if pr:
+            out.append([x, y, round(pr[2] / 0.05) * 0.05, round(pr[3] / 0.05) * 0.05, True])
+            continue
+        near = [c for c in det if abs(c[0] - x) < 1.0 and abs(c[1] - y) < 1.0]
+        if near:
+            c = min(near, key=lambda c: (c[0] - x) ** 2 + (c[1] - y) ** 2)
+            w, h = c[2], c[3]
+        else:
+            row = [c for c in det if abs(c[1] - y) < 1.0] or det
+            w, h = st.median([c[2] for c in row]), st.median([c[3] for c in row])
+        out.append([x, y, round(w / 0.05) * 0.05, round(h / 0.05) * 0.05, bool(near)])
+    return out
+
+
 # ---------------------------------------------------------------- 벽선·문
 def clean_lines(lines, stalls, ramps_bbox, rooms, label_pts):
     hz, vt = [], []
@@ -252,7 +359,57 @@ def main():
         blocks = merge_blocks(blocks)
         plain = [s[:4] for s in stalls if not s[4]]
         hand = [s[:4] for s in stalls if s[4]]
-        cols, gx, gy = columns([c[:2] for c in d["columns"]], blocks, plain + hand, d["outline"])
+        ax0_, ay0_ = d["px_per_m"]
+        # 지하1층 사진은 위쪽이 안내판 테두리에 잘려 있다: 같은 건물의 지하2층과 기둥 행을 맞춰 위 외벽을 올린다
+        if name == "B1" and (OUT / "B2.json").exists():
+            d2 = json.load(open(OUT / "B2.json"))
+            r1 = sorted({round(c[1] - d["outline"][1], 1) for c in d["columns"]})
+            r2 = sorted({round(c[1] - d2["outline"][1], 1) for c in d2["columns"]})
+            diffs = [min(r2, key=lambda b: abs(b - a)) - a for a in r1 if min(abs(b - a) for b in r2) < 0.6]
+            off = st.median(diffs)
+            h2 = d2["outline"][3] - d2["outline"][1]
+            new_top = d["outline"][1] - off + h2
+            if new_top > d["outline"][3] + 0.2:
+                old_top = d["outline"][3]
+                d["outline"][3] = new_top
+                for c in d["cores"]:                      # 위 테두리에 닿아 잘린 계단실을 새 외벽까지 늘린다
+                    if c["rect"][3] > old_top - 0.3:
+                        c["rect"][3] = new_top - 0.2
+                d["top_extended"] = [old_top, new_top]
+                print(f"  B1 top wall raised {new_top - old_top:.2f} m (column rows match B2 within {off:+.2f} m)")
+        scanned = scan_columns(name, d, plain + hand)
+        lp = [(lx, ly) for t_, lx, ly in [(t, *((lambda p_: (p_[0] / d["px_per_m"][0], (d["size_px"][1] - p_[1]) / d["px_per_m"][1]))(
+            ref2px(name, px, py, d["outline_px"]) if d.get("outline_px") else (px, py)))) for t, px, py in LABELS[name]]]
+        scanned = [c for c in scanned if all(abs(c[0] - lx) > 2.0 or abs(c[1] - ly) > 0.8 for lx, ly in lp)]
+        core_rects = [c_["rect"] for c_ in d["cores"]]
+        sym_rects = []
+        for kind, (zx0, zy0, zx1, zy1), _ in SYMBOLS.get(name, {}).get("zones", []):
+            p0 = ref2px(name, zx0, zy0, d["outline_px"]) if d.get("outline_px") else (zx0, zy0)
+            p1 = ref2px(name, zx1, zy1, d["outline_px"]) if d.get("outline_px") else (zx1, zy1)
+            ax_, ay_ = d["px_per_m"]
+            Hh = d["size_px"][1]
+            sym_rects.append((p0[0] / ax_, (Hh - p1[1]) / ay_, p1[0] / ax_, (Hh - p0[1]) / ay_))
+        scanned = [c for c in scanned if not any(r[0] - 0.3 < c[0] < r[2] + 0.3 and r[1] - 0.3 < c[1] < r[3] + 0.3
+                                                  for r in core_rects + sym_rects)]
+        # 기둥끼리 0.8 m 안에 붙어 있으면 기둥이 아니라 문·기호 조각
+        scanned = [c for c in scanned if all(o is c or abs(o[0] - c[0]) > 0.8 or abs(o[1] - c[1]) > 0.8 for o in scanned)]
+        # 기둥은 줄을 맞춰 선다: 같은 행이나 열에 다른 기둥이 2개 이상
+        scanned = [c for c in scanned
+                   if sum(abs(o[1] - c[1]) < 0.4 for o in scanned) >= 3 or sum(abs(o[0] - c[0]) < 0.4 for o in scanned) >= 3]
+        cols, gx, gy = columns([c[:2] for c in scanned] or [c[:2] for c in d["columns"]], blocks, plain + hand, d["outline"])
+        colsz = column_sizes(cols, d["columns"], (1.0 / ax0_, 1.0 / ay0_), probe_columns(name, cols, d))
+        # 사진에서 찾은 기둥은 위치·크기를 그대로 (격자 맞춤 대신)
+        exact = []
+        for c in scanned:
+            if all(abs(c[0] - e[0]) > 0.5 or abs(c[1] - e[1]) > 0.5 for e in exact):
+                exact.append([c[0], c[1], round(c[2] / 0.05) * 0.05, round(c[3] / 0.05) * 0.05, True])
+        colsz = exact + [c for c in colsz if all(abs(c[0] - e[0]) > 1.0 or abs(c[1] - e[1]) > 1.0 for e in exact)]
+        ox0, oy0, ox1, oy1 = d["outline"]
+        on_wall = lambda c: min(c[0] - ox0, ox1 - c[0], c[1] - oy0, oy1 - c[1]) < 1.0   # noqa: E731
+        dropped = [c for c in colsz if not c[4] and not on_wall(c)]
+        colsz = [c for c in colsz if c[4] or on_wall(c)]       # 안쪽 기둥은 사진에 기호가 있는 것만
+        print(f"  columns: {sum(c[4] for c in colsz)} measured on photo, {sum(not c[4] for c in colsz)} on outer wall "
+              f"(size from row), {len(dropped)} unconfirmed interior dropped")
         ramps_bbox = [(min(p[0] for p in r), min(p[1] for p in r), max(p[0] for p in r), max(p[1] for p in r))
                       for r in d["ramps"]]
         ax, ay = d["px_per_m"]
@@ -287,17 +444,63 @@ def main():
                 continue
             rx0, ry0, rx1, ry1 = z["rect"]
             walls += [[rx0, ry0, rx1, ry0], [rx1, ry0, rx1, ry1], [rx1, ry1, rx0, ry1], [rx0, ry1, rx0, ry0]]
-        doors = [dr for dr in doors if not any(                              # 화장실 안 자동 문 제외
-            z["kind"] == "toilet" and z["rect"][0] < ((dr["a0"] + dr["a1"]) / 2 if dr["horizontal"] else dr["at"]) < z["rect"][2]
-            and z["rect"][1] < (dr["at"] if dr["horizontal"] else (dr["a0"] + dr["a1"]) / 2) < z["rect"][3] for z in zones)]
-        sym_doors = []
-        for (dx0, dx1, dy) in sym.get("doors", []):
-            (da0, dat), (da1, _) = RX(dx0, dy), RX(dx1, dy)
-            sym_doors.append(dict(horizontal=True, a0=da0, a1=da1, at=dat, swing=1))
-        doors += sym_doors
+        # 문: 원본을 읽은 목록(labels.DOORS)으로 바꾼다. 벽의 문 자리는 cad.py에서 뚫는다
+        from labels import DOORS, BOOTHS, ROOMS_EXTRA, PADS, EXTRA_SHAFTS
+        doors = []
+        for kind_, wall_, a0_, a1_, at_, sw_ in DOORS.get(name, []):
+            if wall_ == "h":
+                (p0x, p0y), (p1x, _) = RX(a0_, at_), RX(a1_, at_)
+                doors.append(dict(kind=kind_, horizontal=True, a0=min(p0x, p1x), a1=max(p0x, p1x), at=p0y, swing=-sw_))
+            else:
+                (p0x, p0y), (_, p1y) = RX(at_, a0_), RX(at_, a1_)
+                doors.append(dict(kind=kind_, horizontal=False, a0=min(p0y, p1y), a1=max(p0y, p1y), at=p0x, swing=sw_))
+
+        def mrect(r):
+            (x0_, y1_), (x1_, y0_) = RX(r[0], r[1]), RX(r[2], r[3])
+            return [x0_, y0_, x1_, y1_]
+        booths = []
+        for b_ in BOOTHS.get(name, []):
+            booths.append(dict(island=mrect(b_["island"]), booth=mrect(b_["booth"]),
+                               posts=[[RX(px_, py0)[0], RX(px_, py1)[1], RX(px_, py0)[1]] for px_, py0, py1 in b_["posts"]],
+                               machines=[list(RX(mx, my)) for mx, my in b_["machines"]]))
+        # 요금정산소 영역 안의 추적선은 지운다 (기호로 다시 그림)
+        def in_booth(l):
+            mx, my = (l[0] + l[2]) / 2, (l[1] + l[3]) / 2
+            for b_ in booths:
+                x0_, y0_, x1_, y1_ = b_["island"]
+                ys_ = [p_[1] for p_ in b_["posts"]] + [p_[2] for p_ in b_["posts"]]
+                if x0_ - 0.4 < mx < x1_ + 0.4 and min(ys_ + [y0_]) - 0.3 < my < max(ys_ + [y1_]) + 0.3:
+                    return True
+            return False
+        walls = [l for l in walls if not in_booth(l)]
+        lines = [l for l in lines if not in_booth(l)]
+        rooms_extra = [dict(text=t_, rect=mrect(r_)) for t_, *r_ in ROOMS_EXTRA.get(name, [])]
+        from labels import WALLS_EXTRA
+        for wx0, wy0, wx1, wy1 in WALLS_EXTRA.get(name, []):
+            walls.append([*RX(wx0, wy0), *RX(wx1, wy1)])
+        pads = [mrect(r_) for r_ in PADS.get(name, [])]
+        for r_ in EXTRA_SHAFTS.get(name, []):
+            zones.append(dict(kind="shaft", rect=mrect(r_), door=""))
+        # 지하1층: 위 외벽을 올렸으면 그 아래 붙어 있던 벽·실을 새 외벽까지 늘린다
+        if d.get("top_extended"):
+            old_top, new_top = d["top_extended"]
+            walls = [l for l in walls if not (abs(l[1] - l[3]) < 0.05 and abs(l[1] - old_top) < 0.45)]
+            for l in walls:
+                if abs(l[0] - l[2]) < 0.05:
+                    if max(l[1], l[3]) > old_top - 0.45:
+                        if l[1] > l[3]:
+                            l[1] = new_top
+                        else:
+                            l[3] = new_top
+            for z in zones:
+                if z["rect"][3] > old_top - 0.45:
+                    z["rect"][3] = new_top - 0.2
+            for r_ in rooms_extra:
+                if r_["rect"][3] > old_top - 0.45:
+                    r_["rect"][3] = new_top
         fixtures = [dict(kind=k, x=RX(fx, fy)[0], y=RX(fx, fy)[1], face=f) for k, fx, fy, f in sym.get("fixtures", [])]
         notes = [dict(text=t, x=RX(nx, ny)[0], y=RX(nx, ny)[1]) for t, nx, ny in sym.get("notes", [])]
-        d.update(stalls=plain, stalls_handicap=hand, columns=[[x, y, COL_X, COL_Y] for x, y in cols], lines=lines, walls=walls, wall_t=PART_T, zones=zones, fixtures=fixtures, notes=notes,
+        d.update(stalls=plain, stalls_handicap=hand, columns=colsz, lines=lines, walls=walls, wall_t=PART_T, zones=zones, fixtures=fixtures, notes=notes, booths=booths, rooms_extra=rooms_extra, pads=pads,
                  doors=doors, grid_x=[[f"X{i + 1}", x] for i, x in enumerate(gx)],
                  grid_y=[[f"Y{i + 1}", y] for i, y in enumerate(gy)])
         json.dump(d, open(OUT / f"{name}_clean.json", "w"), ensure_ascii=False, indent=1)
