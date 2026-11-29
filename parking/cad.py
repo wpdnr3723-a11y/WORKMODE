@@ -1,0 +1,203 @@
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["ezdxf>=1.3", "matplotlib>=3.8", "koreanize-matplotlib>=0.1.1", "setuptools", "opencv-python-headless", "numpy"]
+# ///
+"""trace.py가 뽑은 JSON -> 층별 DXF(mm) + 미리보기 PDF + 사진 겹침 검수 이미지.
+
+실행: uv run cad.py   (out/B1.json, out/B2.json 필요)
+"""
+
+import json
+from pathlib import Path
+
+import cv2
+import ezdxf
+import koreanize_matplotlib  # noqa: F401
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+from ezdxf.enums import TextEntityAlignment  # noqa: E402
+from matplotlib.backends.backend_pdf import PdfPages  # noqa: E402
+from matplotlib.patches import Polygon as MPoly, Rectangle  # noqa: E402
+
+HERE = Path(__file__).parent
+OUT = HERE / "out"
+WALL_T = 0.40                                     # 지하 외벽 두께 (가정)
+
+# 실명: 사진(정방향 회전 후) 픽셀 좌표 -> 아래에서 m로 바꾼다
+LABELS = {
+    "B2": [("E/V홀", 745, 140), ("E/V", 760, 72), ("전기실", 1305, 113), ("발전기실", 1440, 113),
+           ("주차장", 877, 822)],
+    "B1": [("사무실", 565, 65), ("E/V홀", 790, 128), ("E/V", 805, 55), ("화장실", 1010, 95),
+           ("요금정산소", 355, 305), ("요금정산소", 350, 1335), ("주차장", 930, 867)],
+}
+TITLES = {"B1": "지하1층 주차장 평면도", "B2": "지하2층 주차장 평면도"}
+SOURCE = {"B1": "IMG_6295", "B2": "IMG_6296"}
+
+LAYERS = [("A-WALL", 7, 50), ("A-LINE", 7, 25), ("A-PARK", 3, 18), ("S-COLM", 1, 25), ("A-RAMP", 5, 25),
+          ("A-STAIR", 4, 25), ("A-EVAC", 1, 35), ("A-TEXT", 7, 18), ("A-DIMS", 2, 13)]
+
+
+def px2m(d, px, py):
+    ax, ay = d["px_per_m"]
+    return px / ax, (d["size_px"][1] - py) / ay
+
+
+def load(name):
+    d = json.load(open(OUT / f"{name}.json"))
+    d["labels"] = [(t, *px2m(d, x, y)) for t, x, y in LABELS[name]]
+    return d
+
+
+def M(v):
+    return v * 1000.0
+
+
+def write_dxf(d, path):
+    doc = ezdxf.new("R2010", setup=True)
+    doc.header["$INSUNITS"] = 4                    # mm
+    doc.styles.add("KOR", font="malgun.ttf")
+    for name, color, lw in LAYERS:
+        doc.layers.add(name, color=color, lineweight=lw)
+    doc.layers.get("A-EVAC").dxf.linetype = "DASHED"
+    msp = doc.modelspace()
+    x0, y0, x1, y1 = d["outline"]
+    msp.add_lwpolyline([(M(x0), M(y0)), (M(x1), M(y0)), (M(x1), M(y1)), (M(x0), M(y1))], close=True,
+                       dxfattribs={"layer": "A-WALL"})
+    t = WALL_T
+    msp.add_lwpolyline([(M(x0 + t), M(y0 + t)), (M(x1 - t), M(y0 + t)), (M(x1 - t), M(y1 - t)), (M(x0 + t), M(y1 - t))],
+                       close=True, dxfattribs={"layer": "A-WALL"})
+    for ax_, ay_, bx, by in d["lines"]:
+        msp.add_line((M(ax_), M(ay_)), (M(bx), M(by)), dxfattribs={"layer": "A-LINE"})
+    for sx0, sy0, sx1, sy1 in d["stalls"]:
+        msp.add_lwpolyline([(M(sx0), M(sy0)), (M(sx1), M(sy0)), (M(sx1), M(sy1)), (M(sx0), M(sy1))], close=True,
+                           dxfattribs={"layer": "A-PARK"})
+    for cx, cy, w, h in d["columns"]:
+        pts = [(M(cx - w / 2), M(cy - h / 2)), (M(cx + w / 2), M(cy - h / 2)), (M(cx + w / 2), M(cy + h / 2)),
+               (M(cx - w / 2), M(cy + h / 2))]
+        msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": "S-COLM"})
+        hatch = msp.add_hatch(color=1, dxfattribs={"layer": "S-COLM"})
+        hatch.paths.add_polyline_path(pts, is_closed=True)
+    for poly in d["ramps"]:
+        pts = [(M(px), M(py)) for px, py in poly]
+        msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": "A-RAMP"})
+        hatch = msp.add_hatch(color=5, dxfattribs={"layer": "A-RAMP"})
+        hatch.set_pattern_fill("ANSI31", scale=200)
+        hatch.paths.add_polyline_path(pts, is_closed=True)
+        cx, cy = np.mean(poly, 0)
+        msp.add_text("램프 (경사로)", height=600, dxfattribs={"layer": "A-TEXT", "style": "KOR"}).set_placement(
+            (M(cx), M(cy) + 900), align=TextEntityAlignment.MIDDLE_CENTER)
+    for i, c in enumerate(d["cores"], 1):
+        rx0, ry0, rx1, ry1 = c["rect"]
+        msp.add_lwpolyline([(M(rx0), M(ry0)), (M(rx1), M(ry0)), (M(rx1), M(ry1)), (M(rx0), M(ry1))], close=True,
+                           dxfattribs={"layer": "A-STAIR"})
+        msp.add_line((M(rx0), M(ry0)), (M(rx1), M(ry1)), dxfattribs={"layer": "A-STAIR"})
+        msp.add_text(f"계단실{i}", height=500, dxfattribs={"layer": "A-TEXT", "style": "KOR"}).set_placement(
+            (M((rx0 + rx1) / 2), M(ry0) - 700), align=TextEntityAlignment.MIDDLE_CENTER)
+    for ax_, ay_, bx, by in d["route"]:
+        msp.add_line((M(ax_), M(ay_)), (M(bx), M(by)), dxfattribs={"layer": "A-EVAC"})
+    for text, lx, ly in d["labels"]:
+        msp.add_text(text, height=700, dxfattribs={"layer": "A-TEXT", "style": "KOR"}).set_placement(
+            (M(lx), M(ly)), align=TextEntityAlignment.MIDDLE_CENTER)
+    # 전체 치수
+    dim = msp.add_linear_dim(base=(M(x0), M(y0) - 3000), p1=(M(x0), M(y0)), p2=(M(x1), M(y0)),
+                             dimstyle="EZDXF", override={"dimtxt": 700, "dimasz": 400, "dimexe": 300, "dimexo": 300},
+                             dxfattribs={"layer": "A-DIMS"})
+    dim.render()
+    dim = msp.add_linear_dim(base=(M(x0) - 3000, M(y0)), p1=(M(x0), M(y0)), p2=(M(x0), M(y1)), angle=90,
+                             dimstyle="EZDXF", override={"dimtxt": 700, "dimasz": 400, "dimexe": 300, "dimexo": 300},
+                             dxfattribs={"layer": "A-DIMS"})
+    dim.render()
+    msp.add_text(TITLES[d["name"]] + f"  (주차 {len(d['stalls'])}면)", height=1500,
+                 dxfattribs={"layer": "A-TEXT", "style": "KOR"}).set_placement((M(x0), M(y0) - 7000))
+    doc.saveas(path)
+
+
+def preview(d, ax):
+    """미리보기 (m). 주차칸은 대각선까지 안내도처럼."""
+    x0, y0, x1, y1 = d["outline"]
+    ax.add_patch(Rectangle((x0, y0), x1 - x0, y1 - y0, fc="none", ec="k", lw=1.6))
+    ax.add_patch(Rectangle((x0 + WALL_T, y0 + WALL_T), x1 - x0 - 2 * WALL_T, y1 - y0 - 2 * WALL_T, fc="none",
+                           ec="k", lw=0.6))
+    for ax_, ay_, bx, by in d["lines"]:
+        ax.plot([ax_, bx], [ay_, by], color="k", lw=0.55)
+    for sx0, sy0, sx1, sy1 in d["stalls"]:
+        ax.add_patch(Rectangle((sx0, sy0), sx1 - sx0, sy1 - sy0, fc="none", ec="#1b7a1b", lw=0.4))
+    for cx, cy, w, h in d["columns"]:
+        ax.add_patch(Rectangle((cx - w / 2, cy - h / 2), w, h, fc="#c00000", ec="none"))
+    for poly in d["ramps"]:
+        ax.add_patch(MPoly(poly, closed=True, fc="#dde6f5", ec="#1f4e9c", lw=0.8, hatch="////"))
+        cx, cy = np.mean(poly, 0)
+        ax.text(cx, cy + 1.0, "램프", ha="center", va="center", fontsize=6, color="#1f4e9c",
+                bbox=dict(fc="white", ec="none", pad=0.5))
+    for i, c in enumerate(d["cores"], 1):
+        rx0, ry0, rx1, ry1 = c["rect"]
+        ax.add_patch(Rectangle((rx0, ry0), rx1 - rx0, ry1 - ry0, fc="#e0f4f4", ec="#00808a", lw=0.8))
+        ax.plot([rx0, rx1], [ry0, ry1], color="#00808a", lw=0.5)
+        ax.text((rx0 + rx1) / 2, (ry0 + ry1) / 2, f"계단실{i}", ha="center", va="center", fontsize=5.5,
+                bbox=dict(fc="white", ec="none", pad=0.3))
+    for ax_, ay_, bx, by in d["route"]:
+        ax.plot([ax_, bx], [ay_, by], color="#d00000", lw=0.9, ls=(0, (6, 3)), alpha=0.8)
+    for text, lx, ly in d["labels"]:
+        ax.text(lx, ly, text, ha="center", va="center", fontsize=6.5, weight="bold",
+                bbox=dict(fc="white", ec="none", pad=0.4))
+    # 치수
+    for (a, b), y in (((x0, x1), y0 - 3.0),):
+        ax.annotate("", xy=(b, y), xytext=(a, y), arrowprops=dict(arrowstyle="<->", lw=0.6))
+        ax.text((a + b) / 2, y - 1.4, f"{(b - a) * 1000:,.0f}", ha="center", fontsize=6.5)
+    ax.annotate("", xy=(x0 - 3.0, y1), xytext=(x0 - 3.0, y0), arrowprops=dict(arrowstyle="<->", lw=0.6))
+    ax.text(x0 - 4.4, (y0 + y1) / 2, f"{(y1 - y0) * 1000:,.0f}", ha="center", va="center", rotation=90, fontsize=6.5)
+    ax.set_xlim(x0 - 7, x1 + 3)
+    ax.set_ylim(y0 - 8, y1 + 3)
+    ax.set_aspect("equal")
+    ax.axis("off")
+
+
+def overlay(d, path):
+    """검수: 추출 결과를 정방향 사진 위에 겹친다."""
+    img = cv2.imread(str(OUT / f"{d['name']}_rot.png"))
+    ax_, ay_ = d["px_per_m"]
+    H = d["size_px"][1]
+
+    def P(x, y):
+        return int(round(x * ax_)), int(round(H - y * ay_))
+    for sx0, sy0, sx1, sy1 in d["stalls"]:
+        cv2.rectangle(img, P(sx0, sy1), P(sx1, sy0), (0, 170, 0), 2)
+    for a0, b0, a1, b1 in d["lines"]:
+        cv2.line(img, P(a0, b0), P(a1, b1), (255, 0, 255), 2)
+    for cx, cy, w, h in d["columns"]:
+        cv2.rectangle(img, P(cx - w / 2, cy + h / 2), P(cx + w / 2, cy - h / 2), (0, 0, 255), -1)
+    for poly in d["ramps"]:
+        cv2.polylines(img, [np.array([P(*p) for p in poly], np.int32)], True, (255, 120, 0), 3)
+    x0, y0, x1, y1 = d["outline"]
+    cv2.rectangle(img, P(x0, y1), P(x1, y0), (0, 200, 255), 3)
+    cv2.imwrite(str(path), img)
+
+
+def main():
+    floors = [load("B1"), load("B2")]
+    with PdfPages(OUT / "parking_plans.pdf") as pdf:
+        for d in floors:
+            write_dxf(d, OUT / f"{d['name']}_parking_plan.dxf")
+            overlay(d, OUT / f"{d['name']}_overlay.jpg")
+            fig = plt.figure(figsize=(420 / 25.4, 297 / 25.4))
+            ax = fig.add_axes([0.03, 0.08, 0.94, 0.86])
+            preview(d, ax)
+            ax_, ay_ = d["px_per_m"]
+            fig.text(0.03, 0.965, TITLES[d["name"]], fontsize=16, weight="bold")
+            fig.text(0.03, 0.945, f"원본 사진 {SOURCE[d['name']]} · 원근 보정 후 재작도 · 주차 {len(d['stalls'])}면 · "
+                                  f"외곽 {d['outline'][2] - d['outline'][0]:.1f} x {d['outline'][3] - d['outline'][1]:.1f} m",
+                     fontsize=8.5, color="#444444")
+            fig.text(0.03, 0.03, "축척 근거: 주차칸 2.3 x 5.0 m (구 주차장법 일반형)에 맞춤. 같은 축 안의 깊이/폭 비 2.17로 확인, "
+                                 "차로 폭 약 6.0 m. 안내도 그림을 따라 그린 것이라 실측 도면과 ±2% 안팎 차이가 있을 수 있습니다. "
+                                 "외벽 두께 400은 가정.", fontsize=7, color="#444444")
+            pdf.savefig(fig)
+            plt.close(fig)
+            print(d["name"], "stalls", len(d["stalls"]), "outline", [round(v, 2) for v in d["outline"]])
+    print("wrote", OUT / "parking_plans.pdf")
+
+
+if __name__ == "__main__":
+    main()
