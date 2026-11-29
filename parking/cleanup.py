@@ -15,11 +15,12 @@ import json
 import statistics as st
 from pathlib import Path
 
-from labels import LABELS
+from labels import LABELS, SYMBOLS
 
 OUT = Path(__file__).parent / "out"
 W, D, WH = 2.3, 5.0, 3.3          # 일반 폭, 깊이, 장애인 폭
-COL = 0.6                         # 기둥 크기 (가정)
+COL_X, COL_Y = 0.8, 0.6           # 기둥 크기: 안내도의 기둥 상자를 잰 값 (B1 0.81x0.56, B2 0.85x0.60)
+PART_T = 0.2                      # 실 칸막이벽 두께 (가정)
 WALL_T = 0.40
 
 
@@ -179,7 +180,7 @@ def columns(detected, blocks, stalls, outline):
 
 
 # ---------------------------------------------------------------- 벽선·문
-def clean_lines(lines, stalls, ramps_bbox, rooms):
+def clean_lines(lines, stalls, ramps_bbox, rooms, label_pts):
     hz, vt = [], []
     for x0, y0, x1, y1 in lines:
         if abs(y1 - y0) < 0.05:
@@ -224,11 +225,23 @@ def clean_lines(lines, stalls, ramps_bbox, rooms):
             if abs(a[2] - b[2]) < 0.15 and 0.8 <= b[0] - a[1] <= 1.8 and a[1] - a[0] >= 1.0 and b[1] - b[0] >= 1.0:
                 mid = (a[1] + b[0]) / 2
                 x, y = (mid, a[2]) if horizontal else (a[2], mid)
-                near_room = any(abs(x - rx) < 7 and abs(y - ry) < 7 for rx, ry in rooms)
-                if near_room and not in_parking(x, y):
-                    doors.append(dict(horizontal=horizontal, a0=a[1], a1=b[0], at=a[2]))
+                near = [(rx, ry) for rx, ry in rooms if abs(x - rx) < 7 and abs(y - ry) < 7]
+                if near and not in_parking(x, y):
+                    rx, ry = min(near, key=lambda r: (r[0] - x) ** 2 + (r[1] - y) ** 2)
+                    side = (ry - y) if horizontal else (rx - x)          # 실 쪽으로 열림
+                    doors.append(dict(horizontal=horizontal, a0=a[1], a1=b[0], at=a[2], swing=1 if side >= 0 else -1))
     lines_out = [[s[0], s[2], s[1], s[2]] for s in hz] + [[s[2], s[0], s[2], s[1]] for s in vt]
-    return lines_out, doors
+    # 주차 구역 밖, 1 m 이상, 실명 글자 상자가 아닌 선 -> 두께 있는 벽
+    walls, thin = [], []
+    for l in lines_out:
+        mx, my = (l[0] + l[2]) / 2, (l[1] + l[3]) / 2
+        length = abs(l[2] - l[0]) + abs(l[3] - l[1])
+        label_box = length < 3.0 and any(abs(mx - rx) < 1.6 and abs(my - ry) < 1.0 for rx, ry in label_pts)
+        if length >= 1.0 and not in_parking(mx, my) and not label_box:
+            walls.append(l)
+        else:
+            thin.append(l)
+    return thin, walls, doors
 
 
 def main():
@@ -246,15 +259,34 @@ def main():
         H = d["size_px"][1]
         rooms = [(px / ax, (H - py) / ay) for t, px, py in LABELS[name] if t != "주차장"]
         rooms += [((c["rect"][0] + c["rect"][2]) / 2, (c["rect"][1] + c["rect"][3]) / 2) for c in d["cores"]]
-        lines, doors = clean_lines(d["lines"], plain + hand, ramps_bbox, rooms)
-        d.update(stalls=plain, stalls_handicap=hand, columns=[[x, y, COL, COL] for x, y in cols], lines=lines,
+        label_pts = [(px / ax, (H - py) / ay) for t, px, py in LABELS[name]]
+        lines, walls, doors = clean_lines(d["lines"], plain + hand, ramps_bbox, rooms, label_pts)
+        # 기호 영역: 안의 추적선·벽 지우고 기호로
+        sym = SYMBOLS.get(name, {})
+        zones = []
+        for kind, (zx0, zy0, zx1, zy1), door in sym.get("zones", []):
+            zones.append(dict(kind=kind, rect=[zx0 / ax, (H - zy1) / ay, zx1 / ax, (H - zy0) / ay], door=door))
+
+        def inside(l):
+            mx, my = (l[0] + l[2]) / 2, (l[1] + l[3]) / 2
+            return any(z["rect"][0] + 0.15 < mx < z["rect"][2] - 0.15 and z["rect"][1] + 0.15 < my < z["rect"][3] - 0.15
+                       for z in zones)
+        walls = [l for l in walls if not inside(l)]
+        lines = [l for l in lines if not inside(l)]
+        for zx0, zy0, zx1, zy1 in sym.get("walls", []):
+            walls.append([zx0 / ax, (H - zy0) / ay, zx1 / ax, (H - zy1) / ay])
+        for z in zones:                                  # 기호 영역 테두리는 벽으로
+            rx0, ry0, rx1, ry1 = z["rect"]
+            walls += [[rx0, ry0, rx1, ry0], [rx1, ry0, rx1, ry1], [rx1, ry1, rx0, ry1], [rx0, ry1, rx0, ry0]]
+        fixtures = [dict(kind=k, x=fx / ax, y=(H - fy) / ay, face=f) for k, fx, fy, f in sym.get("fixtures", [])]
+        d.update(stalls=plain, stalls_handicap=hand, columns=[[x, y, COL_X, COL_Y] for x, y in cols], lines=lines, walls=walls, wall_t=PART_T, zones=zones, fixtures=fixtures,
                  doors=doors, grid_x=[[f"X{i + 1}", x] for i, x in enumerate(gx)],
                  grid_y=[[f"Y{i + 1}", y] for i, y in enumerate(gy)])
         json.dump(d, open(OUT / f"{name}_clean.json", "w"), ensure_ascii=False, indent=1)
         ws = [min(s[2] - s[0], s[3] - s[1]) for s in plain]
         print(f"{name}: stalls {len(plain)}+{len(hand)} (width {min(ws):.2f}~{max(ws):.2f}), "
               f"columns {len(d['columns'])} (was {len(json.load(open(OUT / f'{name}.json'))['columns'])}), "
-              f"grid {len(gx)}x{len(gy)}, lines {len(lines)}, doors {len(doors)}")
+              f"grid {len(gx)}x{len(gy)}, walls {len(walls)}, thin lines {len(lines)}, doors {len(doors)}")
 
 
 if __name__ == "__main__":

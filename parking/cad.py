@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["ezdxf>=1.3", "matplotlib>=3.8", "koreanize-matplotlib>=0.1.1", "setuptools", "opencv-python-headless", "numpy"]
+# dependencies = ["ezdxf>=1.3", "matplotlib>=3.8", "koreanize-matplotlib>=0.1.1", "setuptools", "opencv-python-headless", "numpy", "shapely>=2.0"]
 # ///
 """cleanup.py 결과(out/B?_clean.json) -> 층별 DXF(mm) + 미리보기 PDF + 사진 겹침 검수 이미지.
 
@@ -31,7 +31,7 @@ TITLES = {"B1": "지하1층 주차장 평면도", "B2": "지하2층 주차장 �
 SOURCE = {"B1": "IMG_6295", "B2": "IMG_6296"}
 
 LAYERS = [("A-WALL", 7, 50), ("A-LINE", 7, 25), ("A-PARK", 3, 18), ("A-PARK-H", 5, 18), ("S-COLM", 1, 25), ("A-RAMP", 5, 25),
-          ("A-STAIR", 4, 25), ("A-DOOR", 6, 18), ("A-EVAC", 1, 35), ("A-TEXT", 7, 18), ("A-DIMS", 2, 13),
+          ("A-STAIR", 4, 25), ("A-DOOR", 6, 18), ("A-WALL-INT", 7, 35), ("A-EQPM", 5, 25), ("A-SHAFT", 8, 18), ("A-PLUM", 4, 18), ("A-EVAC", 1, 35), ("A-TEXT", 7, 18), ("A-DIMS", 2, 13),
           ("S-GRID", 8, 13)]
 
 
@@ -72,15 +72,79 @@ def stair_lines(rect, tread=0.28, landing=1.2):
 
 
 def door_geom(dr):
-    """여닫이문: 경첩, 문짝 끝, 닫힌 끝 (반지름 = 폭)."""
+    """여닫이문: 경첩, 문짝 끝, 반지름(=폭), 호 각도. swing: 실 쪽(+/-)."""
     w = dr["a1"] - dr["a0"]
+    s_ = dr.get("swing", 1)
     if dr["horizontal"]:
         hinge = (dr["a0"], dr["at"])
-        leaf = (dr["a0"], dr["at"] + w)
+        leaf = (dr["a0"], dr["at"] + s_ * w)
+        ang = (0, 90) if s_ > 0 else (270, 360)
     else:
         hinge = (dr["at"], dr["a0"])
-        leaf = (dr["at"] + w, dr["a0"])
-    return hinge, leaf, w
+        leaf = (dr["at"] + s_ * w, dr["a0"])
+        ang = (0, 90) if s_ > 0 else (90, 180)
+    return hinge, leaf, w, ang
+
+
+def wall_polys(d):
+    """칸막이 벽선 -> 두께 있는 벽 (겹침 합침)."""
+    from shapely.geometry import LineString
+    from shapely.ops import unary_union
+    t = d.get("wall_t", 0.2) / 2
+    geoms = [LineString([(a, b), (c, e)]).buffer(t, cap_style=2, join_style=2) for a, b, c, e in d.get("walls", [])]
+    u = unary_union(geoms) if geoms else None
+    if u is None or u.is_empty:
+        return []
+    return [u] if u.geom_type == "Polygon" else list(u.geoms)
+
+
+FACE = {"W": (-1, 0), "E": (1, 0), "N": (0, 1), "S": (0, -1)}
+
+
+def symbol_prims(d):
+    """엘리베이터·샤프트·위생기구 기호 -> [(layer, [(x, y), ...] 폴리라인, closed)], [(layer, x, y, 글자, 높이)]"""
+    import math
+    polys, texts = [], []
+
+    def rect(x0, y0, x1, y1):
+        return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+    for z in d.get("zones", []):
+        x0, y0, x1, y1 = z["rect"]
+        if z["kind"] == "ev":
+            t = 0.15
+            dy0 = 0.35 if z["door"] == "S" else t
+            dy1 = 0.35 if z["door"] == "N" else t
+            cx0, cy0, cx1, cy1 = x0 + t, y0 + dy0, x1 - t, y1 - dy1
+            polys.append(("A-EQPM", rect(cx0, cy0, cx1, cy1), True))            # 카
+            polys.append(("A-EQPM", [(cx0, cy0), (cx1, cy1)], False))
+            polys.append(("A-EQPM", [(cx0, cy1), (cx1, cy0)], False))
+            mx = (x0 + x1) / 2
+            dy = y0 if z["door"] == "S" else y1                                 # 출입문 (2짝 미닫이)
+            for sgn in (-1, 1):
+                polys.append(("A-EQPM", rect(mx + sgn * 0.45 - (0.45 if sgn > 0 else 0), dy + 0.03,
+                                             mx + (0 if sgn < 0 else 0.45) + (sgn < 0) * 0, dy + 0.09), True))
+            texts.append(("A-EQPM", mx, (cy0 + cy1) / 2, "E/V", 0.45))
+        elif z["kind"] == "room":
+            texts.append(("A-SHAFT", (x0 + x1) / 2, (y0 + y1) / 2, z["door"], 0.4))
+        elif z["kind"] in ("shaft", "ps"):
+            polys.append(("A-SHAFT", [(x0, y0), (x1, y1)], False))
+            polys.append(("A-SHAFT", [(x0, y1), (x1, y0)], False))
+            texts.append(("A-SHAFT", (x0 + x1) / 2, (y0 + y1) / 2, "PS" if z["kind"] == "ps" else "샤프트", 0.35))
+    for f in d.get("fixtures", []):
+        fx, fy = FACE[f["face"]]
+        px_, py_ = -fy, fx
+
+        def P(u, v, f=f, fx=fx, fy=fy, px_=px_, py_=py_):
+            return (f["x"] + u * fx + v * px_, f["y"] + u * fy + v * py_)
+        if f["kind"] == "wc":                       # 양변기: 물탱크 + 타원 변기
+            polys.append(("A-PLUM", [P(-0.35, -0.25), P(-0.35, 0.25), P(-0.15, 0.25), P(-0.15, -0.25)], True))
+            polys.append(("A-PLUM", [P(-0.15 + 0.28 + 0.28 * math.cos(a), 0.19 * math.sin(a))
+                                     for a in [i * 2 * math.pi / 28 for i in range(28)]], True))
+        else:                                       # 소변기: 벽에 붙은 반원
+            polys.append(("A-PLUM", [P(-0.3 + 0.3 * math.sin(a), 0.2 * math.cos(a))
+                                     for a in [i * math.pi / 14 for i in range(15)]], True))
+    return polys, texts
 
 
 def total(d):
@@ -147,9 +211,22 @@ def write_dxf(d, path):
         msp.add_text(text, height=700, dxfattribs={"layer": "A-TEXT", "style": "KOR"}).set_placement(
             (M(lx), M(ly)), align=TextEntityAlignment.MIDDLE_CENTER)
     for dr in d.get("doors", []):
-        hinge, leaf, w = door_geom(dr)
+        hinge, leaf, w, ang = door_geom(dr)
         msp.add_line((M(hinge[0]), M(hinge[1])), (M(leaf[0]), M(leaf[1])), dxfattribs={"layer": "A-DOOR"})
-        msp.add_arc((M(hinge[0]), M(hinge[1])), M(w), 0, 90, dxfattribs={"layer": "A-DOOR"})
+        msp.add_arc((M(hinge[0]), M(hinge[1])), M(w), ang[0], ang[1], dxfattribs={"layer": "A-DOOR"})
+    sp, stx = symbol_prims(d)
+    for layer, pts, closed in sp:
+        msp.add_lwpolyline([(M(x), M(y)) for x, y in pts], close=closed, dxfattribs={"layer": layer})
+    for layer, tx, ty, txt, h in stx:
+        msp.add_text(txt, height=M(h), dxfattribs={"layer": layer, "style": "KOR"}).set_placement(
+            (M(tx), M(ty)), align=TextEntityAlignment.MIDDLE_CENTER)
+    for poly in wall_polys(d):
+        for ring in [poly.exterior, *poly.interiors]:
+            msp.add_lwpolyline([(M(x), M(y)) for x, y in ring.coords], close=True, dxfattribs={"layer": "A-WALL-INT"})
+        hatch = msp.add_hatch(color=8, dxfattribs={"layer": "A-WALL-INT"})
+        hatch.paths.add_polyline_path([(M(x), M(y)) for x, y in poly.exterior.coords], is_closed=True)
+        for ring in poly.interiors:
+            hatch.paths.add_polyline_path([(M(x), M(y)) for x, y in ring.coords], is_closed=True)
     ov = {"dimtxt": 500, "dimasz": 300, "dimexe": 200, "dimexo": 200}
     for name_, gx in d.get("grid_x", []):
         msp.add_line((M(gx), M(y0) - 1500), (M(gx), M(y1) + 4500), dxfattribs={"layer": "S-GRID", "linetype": "CENTER"})
@@ -215,9 +292,24 @@ def preview(d, ax):
                 bbox=dict(fc="white", ec="none", pad=0.3))
     from matplotlib.patches import Arc
     for dr in d.get("doors", []):
-        hinge, leaf, w = door_geom(dr)
+        hinge, leaf, w, ang = door_geom(dr)
         ax.plot([hinge[0], leaf[0]], [hinge[1], leaf[1]], color="#7a1f7a", lw=0.6)
-        ax.add_patch(Arc(hinge, 2 * w, 2 * w, theta1=0, theta2=90, color="#7a1f7a", lw=0.4))
+        ax.add_patch(Arc(hinge, 2 * w, 2 * w, theta1=ang[0], theta2=ang[1], color="#7a1f7a", lw=0.4))
+    from matplotlib.path import Path as MPath
+    from matplotlib.patches import PathPatch
+    for poly in wall_polys(d):                           # 벽 (안쪽 구멍 유지)
+        verts, codes = [], []
+        for ring in [poly.exterior, *poly.interiors]:
+            pts = list(ring.coords)
+            verts += pts
+            codes += [MPath.MOVETO] + [MPath.LINETO] * (len(pts) - 2) + [MPath.CLOSEPOLY]
+        ax.add_patch(PathPatch(MPath(verts, codes), fc="#9a9a9a", ec="k", lw=0.4))
+    sp, stx = symbol_prims(d)
+    for layer, pts, closed in sp:
+        col = {"A-EQPM": "#1f4e9c", "A-SHAFT": "#555555", "A-PLUM": "#00708a"}[layer]
+        ax.add_patch(MPoly(pts, closed=closed, fc="none", ec=col, lw=0.45))
+    for layer, tx, ty, txt, h in stx:
+        ax.text(tx, ty, txt, ha="center", va="center", fontsize=4.5, color="#1f4e9c" if layer == "A-EQPM" else "#444444")
     for name_, gx in d.get("grid_x", []):
         ax.plot([gx, gx], [y0 - 1.0, y1 + 2.2], color="#888888", lw=0.3, ls=(0, (8, 3, 2, 3)))
         ax.add_patch(matplotlib.patches.Circle((gx, y1 + 2.9), 0.7, fc="white", ec="k", lw=0.5))
@@ -282,7 +374,7 @@ def main():
                      fontsize=8.5, color="#444444")
             fig.text(0.03, 0.03, "축척 근거: 주차칸 2.3 x 5.0 m (구 주차장법 일반형)에 맞춤. 같은 축 안의 깊이/폭 비 2.17로 확인, "
                                  "차로 폭 약 6.0 m. 안내도 그림을 따라 그린 것이라 실측 도면과 ±2% 안팎 차이가 있을 수 있습니다. "
-                                 "외벽 두께 400·기둥 600 x 600은 가정. 주차칸은 2300 x 5000 규격으로 정렬.", fontsize=7, color="#444444")
+                                 "기둥 800 x 600은 안내도 측정값, 외벽 400·칸막이 200은 가정. 주차칸은 2300 x 5000 규격으로 정렬.", fontsize=7, color="#444444")
             pdf.savefig(fig)
             plt.close(fig)
             print(d["name"], "stalls", total(d), "outline", [round(v, 2) for v in d["outline"]])
