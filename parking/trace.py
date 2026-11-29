@@ -225,9 +225,118 @@ def main(path, name, out_json):
         return (H - py) / ay
 
     line_t = 3.0                                     # 선 두께 절반쯤 키워 선 중심까지
-    stalls = []
-    for x, y, w, h in cells:
-        stalls.append([X(x - line_t), Y(y + h + line_t), X(x + w + line_t), Y(y - line_t)])
+    # ---- 경계선으로 칸 복원: 같은 열(스택)에서 칸 간격으로 놓인 경계선 사이를 칸으로 본다.
+    #      칸 안의 글자·장애인 기호·피난동선과 무관하게 잡힌다.
+    edges = cv2.bitwise_or(dark, cv2.dilate(cv2.bitwise_or(rh0, rv0), np.ones((7, 7), np.uint8)))
+    handicap = set()
+
+    def runs(prof, thr):
+        idx = np.where(prof > thr)[0]
+        if not len(idx):
+            return []
+        out_, start = [], idx[0]
+        for a_, b_ in zip(idx, idx[1:]):
+            if b_ != a_ + 1:
+                out_.append((start + a_) / 2)
+                start = b_
+        out_.append((start + idx[-1]) / 2)
+        return out_
+
+    def rebuild(group, along):
+        """along=1: 칸이 y로 늘어섬(가로로 긴 칸). along=0: x로 늘어섬."""
+        nonlocal cells
+        if not group:
+            return 0
+        one = float(np.median([c[along + 2] for c in group])) + 6
+        stacks = {}
+        for c in group:
+            key = (round(c[1 - along] / 8), round(c[3 - along] / 8))
+            stacks.setdefault(key, c)
+        new = 0
+        for c in stacks.values():
+            p0, plen = c[1 - along], c[3 - along]               # 스택의 가로 범위 (칸 깊이 방향)
+            if along == 1:
+                band = edges[:, p0 + 4:p0 + plen - 4]
+                prof = (band > 0).mean(1)
+            else:
+                band = edges[p0 + 4:p0 + plen - 4, :]
+                prof = (band > 0).mean(0)
+            ls = runs(prof, 0.6)
+            for a_, b_ in zip(ls, ls[1:]):
+                r = (b_ - a_) / one
+                wide = 1.3 < r < 1.65
+                if not (0.85 < r < 1.15 or wide):
+                    continue
+                q0, q1 = int(a_ + 3), int(b_ - 3)
+                # 양옆 경계선이 있어야 칸
+                if along == 1:
+                    side = [(edges[q0:q1, max(0, p0 - 7):p0 + 1] > 0).any(1).mean(),
+                            (edges[q0:q1, p0 + plen - 1:p0 + plen + 7] > 0).any(1).mean()]
+                    cand = (p0, q0, plen, q1 - q0)
+                else:
+                    side = [(edges[max(0, p0 - 7):p0 + 1, q0:q1] > 0).any(0).mean(),
+                            (edges[p0 + plen - 1:p0 + plen + 7, q0:q1] > 0).any(0).mean()]
+                    cand = (q0, p0, q1 - q0, plen)
+                if min(side) < 0.6:
+                    continue
+                inner = dark[cand[1] + 3:cand[1] + cand[3] - 3, cand[0] + 3:cand[0] + cand[2] - 3]
+                if inner.size == 0 or (inner > 0).mean() > 0.35:      # 램프·채움 영역 제외
+                    continue
+                if any(overlaps(cand, e) for e in cells):
+                    continue
+                if wide and not has_symbol(cand):          # 기호 없는 넓은 칸 = 가려진 경계를 건너뛴 것
+                    continue
+                cells.append(cand)
+                if wide:
+                    handicap.add(cand)
+                new += 1
+        return new
+
+    hsv_ = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    hue_b = (hsv_[..., 0] > 85) & (hsv_[..., 0] < 135)
+    pale = (hue_b & (hsv_[..., 1] > 35)).astype(np.uint8)
+    vivid = (hue_b & (hsv_[..., 1] > 70)).astype(np.uint8)
+
+    def has_symbol(c):
+        """휠체어 기호: 연한 하늘색 픽셀이 충분하고 진한 파랑(계단실·사진 색번짐)은 적다."""
+        x, y, w, h = c
+        sl = (slice(y + 3, y + h - 3), slice(x + 3, x + w - 3))
+        return pale[sl].sum() >= 120 and vivid[sl].sum() < 30
+
+    rebuilt = rebuild([c for c in cells if c[2] > c[3]], 1) + rebuild([c for c in cells if c[3] > c[2]], 0)
+    def is_x_box(c):
+        """X 표시(샤프트·E/V)는 대각선이 둘. 주차칸은 하나."""
+        x, y, w, h = c
+        t = np.linspace(0.15, 0.85, 40)
+        d1 = [dark[int(y + h * u), int(x + w * u)] > 0 for u in t]
+        d2 = [dark[int(y + h * u), int(x + w * (1 - u))] > 0 for u in t]
+        return np.mean(d1) > 0.5 and np.mean(d2) > 0.5
+
+    def crossed(c):
+        """칸 안을 가로지르는 선이 있으면 칸이 아니라 여러 상자가 묶인 것."""
+        x, y, w, h = c
+        inner = dark[y + 5:y + h - 5, x + 5:x + w - 5] > 0
+        if inner.size == 0:
+            return False
+        return (inner.mean(1) > 0.7).any() or (inner.mean(0) > 0.7).any()
+
+    keep_cells = []
+    for c in cells:
+        if is_x_box(c) or crossed(c):
+            continue                                     # 넓은 칸: 기호 있으면 장애인 칸, 없으면 칸 아님
+        ref = c[3] if c[2] > c[3] else c[2]
+        if ref + 6 > 1.3 * (py_w if c[2] > c[3] else px_d * STALL_W / STALL_D):
+            if not has_symbol(c):
+                continue
+            handicap.add(c)
+        keep_cells.append(c)
+    cells = keep_cells
+
+    stalls, stalls_h = [], []
+    for c in cells:
+        x, y, w, h = c
+        r_ = [X(x - line_t), Y(y + h + line_t), X(x + w + line_t), Y(y - line_t)]
+        (stalls_h if c in handicap else stalls).append(r_)
 
     # ---- 램프 (검게 칠하거나 촘촘히 빗금친 영역)
     gray_ = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
@@ -365,12 +474,12 @@ def main(path, name, out_json):
 
     data = dict(name=name, image=path, quad=quad, size_px=[W, H], px_per_m=[ax, ay],
                 stall_pitch_px={"width_y": float(py_w), "depth_x": float(px_d)}, check=check,
-                aisle_note="", outline=outline, stalls=stalls, lines=lines, columns=columns,
+                aisle_note="", outline=outline, stalls=stalls, stalls_handicap=stalls_h, lines=lines, columns=columns,
                 ramps=ramps, cores=core_out, route=route)
     json.dump(data, open(out_json, "w"), ensure_ascii=False, indent=1)
     cv2.imwrite(out_json.replace(".json", "_rot.png"), img)
     print(f"{name}: {W}x{H}px, {ax:.2f}/{ay:.2f} px/m (x/y), outline {outline[2] - outline[0]:.1f} x "
-          f"{outline[3] - outline[1]:.1f} m, stalls {len(stalls)}, lines {len(lines)}, columns {len(columns)}, "
+          f"{outline[3] - outline[1]:.1f} m, stalls {len(stalls)}+{len(stalls_h)} (rebuilt {rebuilt}), lines {len(lines)}, columns {len(columns)}, "
           f"ramps {len(ramps)}, filled {added}, cores {len(core_out)}, route {len(route)}, check {check}")
 
 

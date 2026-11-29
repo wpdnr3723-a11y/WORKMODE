@@ -36,7 +36,7 @@ LABELS = {
 TITLES = {"B1": "지하1층 주차장 평면도", "B2": "지하2층 주차장 평면도"}
 SOURCE = {"B1": "IMG_6295", "B2": "IMG_6296"}
 
-LAYERS = [("A-WALL", 7, 50), ("A-LINE", 7, 25), ("A-PARK", 3, 18), ("S-COLM", 1, 25), ("A-RAMP", 5, 25),
+LAYERS = [("A-WALL", 7, 50), ("A-LINE", 7, 25), ("A-PARK", 3, 18), ("A-PARK-H", 5, 18), ("S-COLM", 1, 25), ("A-RAMP", 5, 25),
           ("A-STAIR", 4, 25), ("A-EVAC", 1, 35), ("A-TEXT", 7, 18), ("A-DIMS", 2, 13)]
 
 
@@ -49,6 +49,10 @@ def load(name):
     d = json.load(open(OUT / f"{name}.json"))
     d["labels"] = [(t, *px2m(d, x, y)) for t, x, y in LABELS[name]]
     return d
+
+
+def total(d):
+    return len(d["stalls"]) + len(d.get("stalls_handicap", []))
 
 
 def M(v):
@@ -74,6 +78,11 @@ def write_dxf(d, path):
     for sx0, sy0, sx1, sy1 in d["stalls"]:
         msp.add_lwpolyline([(M(sx0), M(sy0)), (M(sx1), M(sy0)), (M(sx1), M(sy1)), (M(sx0), M(sy1))], close=True,
                            dxfattribs={"layer": "A-PARK"})
+    for sx0, sy0, sx1, sy1 in d.get("stalls_handicap", []):
+        msp.add_lwpolyline([(M(sx0), M(sy0)), (M(sx1), M(sy0)), (M(sx1), M(sy1)), (M(sx0), M(sy1))], close=True,
+                           dxfattribs={"layer": "A-PARK-H"})
+        msp.add_text("장애인", height=350, dxfattribs={"layer": "A-PARK-H", "style": "KOR"}).set_placement(
+            (M((sx0 + sx1) / 2), M((sy0 + sy1) / 2)), align=TextEntityAlignment.MIDDLE_CENTER)
     for cx, cy, w, h in d["columns"]:
         pts = [(M(cx - w / 2), M(cy - h / 2)), (M(cx + w / 2), M(cy - h / 2)), (M(cx + w / 2), M(cy + h / 2)),
                (M(cx - w / 2), M(cy + h / 2))]
@@ -110,7 +119,7 @@ def write_dxf(d, path):
                              dimstyle="EZDXF", override={"dimtxt": 700, "dimasz": 400, "dimexe": 300, "dimexo": 300},
                              dxfattribs={"layer": "A-DIMS"})
     dim.render()
-    msp.add_text(TITLES[d["name"]] + f"  (주차 {len(d['stalls'])}면)", height=1500,
+    msp.add_text(TITLES[d["name"]] + f"  (주차 {total(d)}면, 장애인 {len(d.get('stalls_handicap', []))}면 포함)", height=1500,
                  dxfattribs={"layer": "A-TEXT", "style": "KOR"}).set_placement((M(x0), M(y0) - 7000))
     doc.saveas(path)
 
@@ -125,6 +134,9 @@ def preview(d, ax):
         ax.plot([ax_, bx], [ay_, by], color="k", lw=0.55)
     for sx0, sy0, sx1, sy1 in d["stalls"]:
         ax.add_patch(Rectangle((sx0, sy0), sx1 - sx0, sy1 - sy0, fc="none", ec="#1b7a1b", lw=0.4))
+    for sx0, sy0, sx1, sy1 in d.get("stalls_handicap", []):
+        ax.add_patch(Rectangle((sx0, sy0), sx1 - sx0, sy1 - sy0, fc="#e3ecfb", ec="#1f4e9c", lw=0.6))
+        ax.text((sx0 + sx1) / 2, (sy0 + sy1) / 2, "장애인", ha="center", va="center", fontsize=3.5, color="#1f4e9c")
     for cx, cy, w, h in d["columns"]:
         ax.add_patch(Rectangle((cx - w / 2, cy - h / 2), w, h, fc="#c00000", ec="none"))
     for poly in d["ramps"]:
@@ -165,6 +177,8 @@ def overlay(d, path):
         return int(round(x * ax_)), int(round(H - y * ay_))
     for sx0, sy0, sx1, sy1 in d["stalls"]:
         cv2.rectangle(img, P(sx0, sy1), P(sx1, sy0), (0, 170, 0), 2)
+    for sx0, sy0, sx1, sy1 in d.get("stalls_handicap", []):
+        cv2.rectangle(img, P(sx0, sy1), P(sx1, sy0), (220, 120, 0), 3)
     for a0, b0, a1, b1 in d["lines"]:
         cv2.line(img, P(a0, b0), P(a1, b1), (255, 0, 255), 2)
     for cx, cy, w, h in d["columns"]:
@@ -187,7 +201,7 @@ def main():
             preview(d, ax)
             ax_, ay_ = d["px_per_m"]
             fig.text(0.03, 0.965, TITLES[d["name"]], fontsize=16, weight="bold")
-            fig.text(0.03, 0.945, f"원본 사진 {SOURCE[d['name']]} · 원근 보정 후 재작도 · 주차 {len(d['stalls'])}면 · "
+            fig.text(0.03, 0.945, f"원본 사진 {SOURCE[d['name']]} · 원근 보정 후 재작도 · 주차 {total(d)}면 (장애인 {len(d.get('stalls_handicap', []))}면) · "
                                   f"외곽 {d['outline'][2] - d['outline'][0]:.1f} x {d['outline'][3] - d['outline'][1]:.1f} m",
                      fontsize=8.5, color="#444444")
             fig.text(0.03, 0.03, "축척 근거: 주차칸 2.3 x 5.0 m (구 주차장법 일반형)에 맞춤. 같은 축 안의 깊이/폭 비 2.17로 확인, "
@@ -195,7 +209,7 @@ def main():
                                  "외벽 두께 400은 가정.", fontsize=7, color="#444444")
             pdf.savefig(fig)
             plt.close(fig)
-            print(d["name"], "stalls", len(d["stalls"]), "outline", [round(v, 2) for v in d["outline"]])
+            print(d["name"], "stalls", total(d), "outline", [round(v, 2) for v in d["outline"]])
     print("wrote", OUT / "parking_plans.pdf")
 
 
