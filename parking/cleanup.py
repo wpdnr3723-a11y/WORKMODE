@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["opencv-python-headless>=4.8", "numpy"]
+# dependencies = ["opencv-python-headless>=4.8", "numpy", "shapely>=2.0"]
 # ///
 """trace.py 결과(out/B?.json)를 도면답게 정리 -> out/B?_clean.json
 
@@ -266,6 +266,73 @@ def scan_columns(name, d, stalls):
     return out
 
 
+def ramp_details(name, d):
+    """램프마다 사진에서: 줄눈(밝은 세로줄), 중앙 분리선(밝은 가로줄), 경사 절단선(가장 긴 비스듬한 변)."""
+    import cv2
+    import numpy as np
+    from shapely.geometry import LineString, Polygon
+    img = cv2.imread(str(OUT / f"{name}_rot.png"), 0)
+    ax, ay = d["px_per_m"]
+    H = d["size_px"][1]
+    out = []
+    for poly in d["ramps"]:
+        P_ = Polygon(poly)
+        pts = np.array([[x * ax, H - y * ay] for x, y in poly], np.int32)
+        mask = np.zeros_like(img)
+        cv2.fillPoly(mask, [pts], 255)
+        mask = cv2.erode(mask, np.ones((7, 7), np.uint8))
+        vals = img[mask > 0]
+        thr, _ = cv2.threshold(vals.reshape(-1, 1), 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        bright = (img > thr) & (mask > 0)                  # 램프 안에서 밝은 쪽 (Otsu)
+        ys, xs = np.where(mask > 0)
+        if len(xs) == 0:
+            out.append(dict(grooves=[], dividers=[], cut=None))
+            continue
+        # 세로 줄눈: 열마다 램프 안 밝은 비율
+        cols = []
+        for x in range(xs.min(), xs.max() + 1):
+            m_ = mask[:, x] > 0
+            if m_.sum() > 10:
+                cols.append((x, bright[:, x][m_].mean()))
+        xs_ = [x for x, f in cols if f > 0.3]
+        grooves = []
+        for g in np.split(np.array(xs_), np.where(np.diff(xs_) > 2)[0] + 1) if xs_ else []:
+            xm = g.mean() / ax
+            seg = P_.intersection(LineString([(xm, -1e3), (xm, 1e3)]))
+            if not seg.is_empty and seg.length > 0.8:
+                c = list(seg.coords) if seg.geom_type == "LineString" else list(max(seg.geoms, key=lambda q: q.length).coords)
+                grooves.append([c[0][0], min(c[0][1], c[-1][1]) + 0.15, c[0][0], max(c[0][1], c[-1][1]) - 0.15])
+        # 가로 분리선
+        rows = []
+        for y in range(ys.min(), ys.max() + 1):
+            m_ = mask[y, :] > 0
+            if m_.sum() > 30:
+                rows.append((y, bright[y, :][m_].mean()))
+        ys_ = [y for y, f in rows if f > 0.55]
+        dividers = []
+        for g in np.split(np.array(ys_), np.where(np.diff(ys_) > 2)[0] + 1) if ys_ else []:
+            ym = H / ay - g.mean() / ay
+            seg = P_.intersection(LineString([(-1e3, ym), (1e3, ym)]))
+            if not seg.is_empty and seg.length > 2.0:
+                c = list(seg.coords) if seg.geom_type == "LineString" else list(max(seg.geoms, key=lambda q: q.length).coords)
+                dividers.append([c[0][0], ym, c[-1][0], ym])
+        # 절단선: 가장 긴 비스듬한 변을 양쪽으로 0.8 m 늘림
+        cut, best = None, 0
+        for (x0, y0), (x1, y1) in zip(poly, poly[1:] + poly[:1]):
+            L = ((x1 - x0) ** 2 + (y1 - y0) ** 2) ** 0.5
+            if L > 1.0 and abs(x1 - x0) > 0.15 * L and abs(y1 - y0) > 0.15 * L and L > best:
+                ux, uy = (x1 - x0) / L, (y1 - y0) / L
+                cut, best = [x0 - 0.8 * ux, y0 - 0.8 * uy, x1 + 0.8 * ux, y1 + 0.8 * uy], L
+        # 너무 촘촘하면(0.25 m 미만) 줄눈은 대표 간격으로 솎는다
+        grooves.sort(key=lambda g: g[0])
+        thin = []
+        for g in grooves:
+            if not thin or g[0] - thin[-1][0] >= 0.25:
+                thin.append(g)
+        out.append(dict(grooves=thin, dividers=dividers, cut=cut))
+    return out
+
+
 def column_sizes(pts, detected, line_px_m, probed=None):
     """기둥마다 크기: 사진에서 잡힌 기둥(1 m 안)의 바깥 크기, 없으면 같은 행의 중앙값. 0.05 m 단위."""
     det = [(c[0], c[1], c[2] + 2 * line_px_m[0], c[3] + 2 * line_px_m[1]) for c in detected]
@@ -447,13 +514,14 @@ def main():
         # 문: 원본을 읽은 목록(labels.DOORS)으로 바꾼다. 벽의 문 자리는 cad.py에서 뚫는다
         from labels import DOORS, BOOTHS, ROOMS_EXTRA, PADS, EXTRA_SHAFTS
         doors = []
-        for kind_, wall_, a0_, a1_, at_, sw_ in DOORS.get(name, []):
+        for kind_, wall_, a0_, a1_, at_, sw_, hg_ in DOORS.get(name, []):
             if wall_ == "h":
                 (p0x, p0y), (p1x, _) = RX(a0_, at_), RX(a1_, at_)
-                doors.append(dict(kind=kind_, horizontal=True, a0=min(p0x, p1x), a1=max(p0x, p1x), at=p0y, swing=-sw_))
+                doors.append(dict(kind=kind_, horizontal=True, a0=min(p0x, p1x), a1=max(p0x, p1x), at=p0y, swing=-sw_, hinge=hg_))
             else:
                 (p0x, p0y), (_, p1y) = RX(at_, a0_), RX(at_, a1_)
-                doors.append(dict(kind=kind_, horizontal=False, a0=min(p0y, p1y), a1=max(p0y, p1y), at=p0x, swing=sw_))
+                doors.append(dict(kind=kind_, horizontal=False, a0=min(p0y, p1y), a1=max(p0y, p1y), at=p0x, swing=sw_,
+                                  hinge="hi" if hg_ == "lo" else "lo"))   # 사진 y는 아래로, 도면 y는 위로
 
         def mrect(r):
             (x0_, y1_), (x1_, y0_) = RX(r[0], r[1]), RX(r[2], r[3])
@@ -500,7 +568,9 @@ def main():
                     r_["rect"][3] = new_top
         fixtures = [dict(kind=k, x=RX(fx, fy)[0], y=RX(fx, fy)[1], face=f) for k, fx, fy, f in sym.get("fixtures", [])]
         notes = [dict(text=t, x=RX(nx, ny)[0], y=RX(nx, ny)[1]) for t, nx, ny in sym.get("notes", [])]
-        d.update(stalls=plain, stalls_handicap=hand, columns=colsz, lines=lines, walls=walls, wall_t=PART_T, zones=zones, fixtures=fixtures, notes=notes, booths=booths, rooms_extra=rooms_extra, pads=pads,
+        ramp_info = ramp_details(name, d)
+        print(f"  ramps: " + ", ".join(f"grooves {len(r['grooves'])} dividers {len(r['dividers'])} cut {'yes' if r['cut'] else 'no'}" for r in ramp_info))
+        d.update(stalls=plain, stalls_handicap=hand, columns=colsz, lines=lines, walls=walls, wall_t=PART_T, zones=zones, fixtures=fixtures, notes=notes, booths=booths, rooms_extra=rooms_extra, ramp_info=ramp_info, pads=pads,
                  doors=doors, grid_x=[[f"X{i + 1}", x] for i, x in enumerate(gx)],
                  grid_y=[[f"Y{i + 1}", y] for i, y in enumerate(gy)])
         json.dump(d, open(OUT / f"{name}_clean.json", "w"), ensure_ascii=False, indent=1)

@@ -81,7 +81,10 @@ def door_leaves(dr):
     w = dr["a1"] - dr["a0"]
     s_ = dr.get("swing", 1)
     leaves = []
-    hinges = [(dr["a0"], w, 1)] if dr.get("kind", "single") == "single" else [(dr["a0"], w / 2, 1), (dr["a1"], w / 2, -1)]
+    if dr.get("kind", "single") == "single":
+        hinges = [(dr["a1"], w, -1)] if dr.get("hinge") == "hi" else [(dr["a0"], w, 1)]
+    else:
+        hinges = [(dr["a0"], w / 2, 1), (dr["a1"], w / 2, -1)]
     for a, r, toward in hinges:
         if dr["horizontal"]:
             hinge = (a, dr["at"])
@@ -240,12 +243,22 @@ def write_dxf(d, path):
     for poly in d["ramps"]:
         pts = [(M(px), M(py)) for px, py in poly]
         msp.add_lwpolyline(pts, close=True, dxfattribs={"layer": "A-RAMP"})
-        hatch = msp.add_hatch(color=5, dxfattribs={"layer": "A-RAMP"})
-        hatch.set_pattern_fill("ANSI31", scale=200)
-        hatch.paths.add_polyline_path(pts, is_closed=True)
+        offs = 0.15                                       # 연석(턱) 안쪽 선
+        from shapely.geometry import Polygon as SPoly
+        inner = SPoly(poly).buffer(-offs, join_style=2)
+        if not inner.is_empty and inner.geom_type == "Polygon":
+            msp.add_lwpolyline([(M(x), M(y)) for x, y in inner.exterior.coords], close=True, dxfattribs={"layer": "A-RAMP"})
         cx, cy = np.mean(poly, 0)
         msp.add_text("램프 (경사로)", height=600, dxfattribs={"layer": "A-TEXT", "style": "KOR"}).set_placement(
             (M(cx), M(cy) + 900), align=TextEntityAlignment.MIDDLE_CENTER)
+    for info in d.get("ramp_info", []):
+        for gx0, gy0, gx1, gy1 in info["grooves"]:
+            msp.add_line((M(gx0), M(gy0)), (M(gx1), M(gy1)), dxfattribs={"layer": "A-RAMP"})
+        for gx0, gy0, gx1, gy1 in info["dividers"]:
+            msp.add_line((M(gx0), M(gy0)), (M(gx1), M(gy1)), dxfattribs={"layer": "A-RAMP", "lineweight": 35})
+        if info["cut"]:
+            cx0, cy0, cx1, cy1 = info["cut"]
+            msp.add_line((M(cx0), M(cy0)), (M(cx1), M(cy1)), dxfattribs={"layer": "A-RAMP", "lineweight": 35})
     for i, c in enumerate(d["cores"], 1):
         rx0, ry0, rx1, ry1 = c["rect"]
         msp.add_lwpolyline([(M(rx0), M(ry0)), (M(rx1), M(ry0)), (M(rx1), M(ry1)), (M(rx0), M(ry1))], close=True,
@@ -341,10 +354,18 @@ def preview(d, ax):
     for cx, cy, w, h, *_ in d["columns"]:
         ax.add_patch(Rectangle((cx - w / 2, cy - h / 2), w, h, fc="#c00000", ec="none"))
     for poly in d["ramps"]:
-        ax.add_patch(MPoly(poly, closed=True, fc="#dde6f5", ec="#1f4e9c", lw=0.8, hatch="////"))
+        ax.add_patch(MPoly(poly, closed=True, fc="#e9edf3", ec="k", lw=0.8))
         cx, cy = np.mean(poly, 0)
         ax.text(cx, cy + 1.0, "램프", ha="center", va="center", fontsize=6, color="#1f4e9c",
                 bbox=dict(fc="white", ec="none", pad=0.5))
+    for info in d.get("ramp_info", []):
+        for gx0, gy0, gx1, gy1 in info["grooves"]:
+            ax.plot([gx0, gx1], [gy0, gy1], color="#555555", lw=0.3)
+        for gx0, gy0, gx1, gy1 in info["dividers"]:
+            ax.plot([gx0, gx1], [gy0, gy1], color="k", lw=0.6)
+        if info["cut"]:
+            cx0, cy0, cx1, cy1 = info["cut"]
+            ax.plot([cx0, cx1], [cy0, cy1], color="k", lw=0.8)
     for i, c in enumerate(d["cores"], 1):
         rx0, ry0, rx1, ry1 = c["rect"]
         ax.add_patch(Rectangle((rx0, ry0), rx1 - rx0, ry1 - ry0, fc="#e0f4f4", ec="#00808a", lw=0.8))
@@ -450,7 +471,7 @@ def main():
                      fontsize=8.5, color="#444444")
             fig.text(0.03, 0.03, "축척 근거: 주차칸 2.3 x 5.0 m (구 주차장법 일반형)에 맞춤. 같은 축 안의 깊이/폭 비 2.17로 확인, "
                                  "차로 폭 약 6.0 m. 안내도 그림을 따라 그린 것이라 실측 도면과 ±2% 안팎 차이가 있을 수 있습니다. "
-                                 "기둥 800 x 600은 안내도 측정값, 외벽 400·칸막이 200은 가정. 주차칸은 2300 x 5000 규격으로 정렬.", fontsize=7, color="#444444")
+                                 "기둥은 사진의 기둥 기호를 하나씩 잰 크기, 외벽 400·칸막이 200은 가정. 주차칸은 2300 x 5000 규격으로 정렬.", fontsize=7, color="#444444")
             pdf.savefig(fig)
             plt.close(fig)
             print(d["name"], "stalls", total(d), "outline", [round(v, 2) for v in d["outline"]])
