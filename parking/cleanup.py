@@ -568,6 +568,16 @@ def main():
                     r_["rect"][3] = new_top
         fixtures = [dict(kind=k, x=RX(fx, fy)[0], y=RX(fx, fy)[1], face=f) for k, fx, fy, f in sym.get("fixtures", [])]
         notes = [dict(text=t, x=RX(nx, ny)[0], y=RX(nx, ny)[1]) for t, nx, ny in sym.get("notes", [])]
+        # 최종 정리: 실 근처가 아닌 1.5 m 미만 벽 조각과 2 m 미만 잔선은 사진 잡음으로 보고 버린다
+        def near_room(l, r=6.0):
+            mx, my = (l[0] + l[2]) / 2, (l[1] + l[3]) / 2
+            return any(abs(mx - rx) < r and abs(my - ry) < r for rx, ry in rooms) or any(
+                z["rect"][0] - 1 < mx < z["rect"][2] + 1 and z["rect"][1] - 1 < my < z["rect"][3] + 1 for z in zones)
+        L_ = lambda l: ((l[2] - l[0]) ** 2 + (l[3] - l[1]) ** 2) ** 0.5   # noqa: E731
+        n0 = len(walls) + len(lines)
+        walls = [l for l in walls if L_(l) >= 1.5 or near_room(l)]
+        lines = [l for l in lines if L_(l) >= 2.0]
+        print(f"  final tidy: dropped {n0 - len(walls) - len(lines)} short fragments")
         ramp_info = ramp_details(name, d)
         print(f"  ramps: " + ", ".join(f"grooves {len(r['grooves'])} dividers {len(r['dividers'])} cut {'yes' if r['cut'] else 'no'}" for r in ramp_info))
         d.update(stalls=plain, stalls_handicap=hand, columns=colsz, lines=lines, walls=walls, wall_t=PART_T, zones=zones, fixtures=fixtures, notes=notes, booths=booths, rooms_extra=rooms_extra, ramp_info=ramp_info, pads=pads,
