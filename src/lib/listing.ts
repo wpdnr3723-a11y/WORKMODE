@@ -49,19 +49,26 @@ const WORDS: [RegExp, ListingSource][] = [
 ];
 
 const PYEONG = 3.3058;
-const MONEY = "(\\d+(?:\\.\\d+)?\\s*억(?:\\s*\\d[\\d,]*\\s*천?)?|\\d[\\d,]*\\s*천?)\\s*(?:만\\s*원?|만)?";
+// 금액: '2억 5,000', '1억 5백', '8천5백', '2.5억', '5,000' (뒤에 '만원'이 붙을 수 있음). 단위는 억 → 천 → 백 → 나머지 순서.
+const MONEY =
+  "((?=\\d)(?:\\d+(?:\\.\\d+)?\\s*억\\s*)?" +
+  // 억 뒤에는 '천(백)', '백', 또는 숫자. 숫자 뒤에 평·㎡·층 같은 다른 단위가 오면 금액이 아니다 ('3억 2천 25평').
+  "(?:\\d[\\d,]*\\s*천(?:\\s*\\d[\\d,]*\\s*백)?|\\d[\\d,]*\\s*백|\\d[\\d,]*(?![\\d,.]*\\s*(?:평|㎡|m²|m2|제곱|층|동|호|년|세대)))?)" +
+  "\\s*(?:만\\s*원?|만)?";
 
-/** '2억 5,000', '2억5천', '2.5억', '5,000', '5천' → 만원 */
+/**
+ * '2억 5,000', '2억5천', '1억 5백', '8천5백', '2.5억', '5,000만원', '5천' → 만원.
+ * 형식이 맞지 않으면 일부 숫자만 읽어 금액을 줄이지 않도록 undefined(모름)를 돌려준다.
+ */
 export function parseMan(s: string): number | undefined {
-  const t = s.replace(/\s+/g, "");
-  const eok = t.match(/^(\d+(?:\.\d+)?)억(?:(\d[\d,]*)(천)?)?/);
-  if (eok) {
-    const rest = eok[2] ? Number(eok[2].replace(/,/g, "")) * (eok[3] ? 1000 : 1) : 0;
-    return Math.round(Number(eok[1]) * 10000 + rest);
-  }
-  const man = t.match(/^(\d[\d,]*)(천)?/);
-  if (man) return Number(man[1].replace(/,/g, "")) * (man[2] ? 1000 : 1);
-  return undefined;
+  const t = s.replace(/[\s,]/g, "").replace(/만원?$|원$/, "");
+  const m = t.match(/^(?:(\d+(?:\.\d+)?)억)?(?:(\d+)천)?(?:(\d+)백)?(\d+)?$/);
+  if (!m || !t) return undefined;
+  const [, eok, cheon, baek, rest] = m;
+  if (!eok && !cheon && !baek && !rest) return undefined;
+  // '8천500'처럼 천·백 뒤의 나머지는 만원 단위로 더한다.
+  const total = Number(eok ?? 0) * 10000 + Number(cheon ?? 0) * 1000 + Number(baek ?? 0) * 100 + Number(rest ?? 0);
+  return Number.isFinite(total) ? Math.round(total) : undefined;
 }
 
 function detectSource(text: string, url?: string): ListingSource {

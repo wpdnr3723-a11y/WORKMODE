@@ -10,6 +10,19 @@ describe("parseMan", () => {
     expect(parseMan("2억")).toBe(20000);
     expect(parseMan("5,000만원")).toBe(5000);
     expect(parseMan("1천")).toBe(1000);
+    expect(parseMan("1억 5백")).toBe(10500);
+    expect(parseMan("8천5백")).toBe(8500);
+    expect(parseMan("1억5천5백만원")).toBe(15500);
+    expect(parseMan("1억 2,500만원")).toBe(12500);
+    // 모르는 형식은 일부만 읽지 않는다
+    expect(parseMan("오천")).toBeUndefined();
+  });
+
+  it("reads deposits with 백 units in share text", () => {
+    expect(parseListing("전세 1억 5백만원 빌라").deposit).toBe(10500);
+    expect(parseListing("전세 8천5백만원 빌라").deposit).toBe(8500);
+    expect(parseListing("매매 3억 25평").deposit).toBe(30000);
+    expect(parseListing("월세 5백/40 원룸")).toMatchObject({ kind: "wolse", deposit: 500, monthlyRent: 40 });
   });
 });
 
