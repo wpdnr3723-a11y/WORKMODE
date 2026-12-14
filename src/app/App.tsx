@@ -14,9 +14,19 @@ import { exportJson, newProperty, normalize, useProperties, type Property } from
 import { inputFromDeal } from "@/lib/mapData";
 import { inputFromListing, marketQueryFor, marketSkipReason, priceFromSummary, SOURCE_NAME } from "@/lib/listing";
 import { fetchMarketSummary } from "@/lib/marketClient";
+import { nextSteps } from "@/lib/guide";
 
-const TABS = ["계산", "지도", "체크리스트", "특약", "일정", "비교", "상담"] as const;
-type Tab = (typeof TABS)[number];
+// 아래쪽 메뉴. 홈(매물 담기·비교)에서 시작해 점검(계산)으로 들어가는 흐름.
+const TABS = [
+  { id: "홈", icon: "🏠" },
+  { id: "점검", icon: "🧮" },
+  { id: "지도", icon: "🗺️" },
+  { id: "준비", icon: "📋" },
+  { id: "상담", icon: "📞" },
+] as const;
+type Tab = (typeof TABS)[number]["id"];
+const PREP = ["체크리스트", "특약", "일정"] as const;
+type Prep = (typeof PREP)[number];
 
 const LEVEL_LABEL: Record<Level, string> = {
   ok: "큰 위험 신호 없음",
@@ -27,16 +37,22 @@ const LEVEL_LABEL: Record<Level, string> = {
 export default function App() {
   const { list, setList, loaded } = useProperties();
   const [currentId, setCurrentId] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>("계산");
+  const [tab, setTabState] = useState<Tab>("홈");
+  const [prep, setPrep] = useState<Prep>("체크리스트");
+  const setTab = (t: Tab) => {
+    setTabState(t);
+    window.scrollTo(0, 0);
+  };
   const [shared, setShared] = useState("");
   const clearShared = useCallback(() => setShared(""), []);
 
-  // 다른 앱(네이버부동산·직방 등)에서 공유한 매물 문구를 받으면 비교 탭의 '매물 담기'로 보낸다.
+  // 다른 앱(네이버부동산·직방 등)에서 공유한 매물 문구를 받으면 홈 화면의 '매물 담기'로 보낸다.
   useEffect(
     () =>
       onSharedText((text) => {
         setShared(text);
-        setTab("비교");
+        setTabState("홈");
+        window.scrollTo(0, 0);
       }),
     [],
   );
@@ -73,7 +89,7 @@ export default function App() {
       `'${fresh.name}' 후보를 ${isBlank(current) ? "채웠어요" : "새로 만들었어요"}: ${priceText}.\n` +
         "등기부를 아직 확인하지 않아 근저당·선순위 보증금·공시가격이 비어 있어요. 결과는 잠정이니 등기부 값을 꼭 넣어 주세요.",
     );
-    setTab("계산");
+    setTab("점검");
   };
 
   // 다른 사이트에서 담은 매물을 새 후보로 만들고, 가능하면 같은 동 실거래 매매 중앙값을 시세로 채운다.
@@ -99,7 +115,7 @@ export default function App() {
 
     if (d.kind === "sale") return `후보로 담았어요: '${fresh.name}'.`;
     if (!q) {
-      const note = `${marketSkipReason(d)}. 시세는 계산 탭에서 직접 넣어 주세요.`;
+      const note = `${marketSkipReason(d)}. 시세는 점검 화면에서 직접 넣어 주세요.`;
       setList((l) => l.map((p) => (p.id === id && p.listing ? { ...p, listing: { ...p.listing, priceNote: note } } : p)));
       return `후보로 담았어요: '${fresh.name}'. ${note}`;
     }
@@ -138,55 +154,79 @@ export default function App() {
     <main className="wrap">
       <header className="top">
         <h1>전세 안심 체크 <small>인천</small></h1>
-        <p className="muted">계약 전에 위험 신호를 걸러내는 도구예요. 법률 자문이 아니며, 최종 판단은 전문가 상담을 받으세요.</p>
+        <p className="muted small">계약 전에 위험 신호를 걸러내는 도구예요. 법률 자문이 아니며, 최종 판단은 전문가 상담을 받으세요.</p>
       </header>
 
-      <section className="propbar">
-        <select value={current.id} onChange={(e) => setCurrentId(e.target.value)} aria-label="후보 집 선택">
-          {list.map((p) => (
-            <option key={p.id} value={p.id}>{p.name}</option>
-          ))}
-        </select>
-        <button
-          onClick={() => {
-            const p = newProperty(list.length + 1);
-            setList((l) => [...l, p]);
-            setCurrentId(p.id);
-          }}
-        >+ 후보 추가</button>
-        {list.length > 1 && (
+      {(tab === "점검" || tab === "준비") && (
+        <section className="propbar">
+          <select value={current.id} onChange={(e) => setCurrentId(e.target.value)} aria-label="후보 집 선택">
+            {list.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
           <button
-            className="ghost"
             onClick={() => {
-              if (!confirm(`'${current.name}'을(를) 삭제할까요?`)) return;
-              void cancelNotifications([current.id]);
-              setList((l) => l.filter((p) => p.id !== current.id));
-              setCurrentId(null);
+              const p = newProperty(list.length + 1);
+              setList((l) => [...l, p]);
+              setCurrentId(p.id);
             }}
-          >삭제</button>
-        )}
-      </section>
+          >+ 새 후보</button>
+          {list.length > 1 && (
+            <button
+              className="ghost"
+              onClick={() => {
+                if (!confirm(`'${current.name}'을(를) 삭제할까요?`)) return;
+                void cancelNotifications([current.id]);
+                setList((l) => l.filter((p) => p.id !== current.id));
+                setCurrentId(null);
+              }}
+            >삭제</button>
+          )}
+        </section>
+      )}
 
-      <section className="card row2">
-        <label>이름<input value={current.name} onChange={(e) => update({ name: e.target.value })} /></label>
-        <label>주소<input value={current.address} placeholder="예: 인천 부평구 …" onChange={(e) => update({ address: e.target.value })} /></label>
-      </section>
-
-      <nav className="tabs">
-        {TABS.map((t) => (
-          <button key={t} className={t === tab ? "on" : ""} onClick={() => setTab(t)}>{t}</button>
-        ))}
-      </nav>
-
-      {tab === "계산" && <Calculator key={current.id} p={current} update={update} goContacts={() => setTab("상담")} />}
+      {tab === "홈" && (
+        <CompareTab
+          list={list}
+          pick={(id) => { setCurrentId(id); setTab("점검"); }}
+          onAdd={addListing}
+          shared={shared}
+          clearShared={clearShared}
+          startBlank={() => {
+            if (!isBlank(current)) {
+              const p = newProperty(list.length + 1);
+              setList((l) => [...l, p]);
+              setCurrentId(p.id);
+            }
+            setTab("점검");
+          }}
+          goMap={() => setTab("지도")}
+        />
+      )}
+      {tab === "점검" && <Calculator key={current.id} p={current} update={update} goContacts={() => setTab("상담")} />}
       {tab === "지도" && <MapTab onUseDeal={applyMapDeal} />}
-      {tab === "체크리스트" && <Checklist p={current} update={update} />}
-      {tab === "특약" && <Clauses />}
-      {tab === "일정" && <Schedule p={current} update={update} />}
-      {tab === "비교" && (
-        <CompareTab list={list} pick={(id) => { setCurrentId(id); setTab("계산"); }} onAdd={addListing} shared={shared} clearShared={clearShared} />
+      {tab === "준비" && (
+        <>
+          <nav className="seg" aria-label="준비 메뉴">
+            {PREP.map((x) => (
+              <button key={x} className={x === prep ? "on" : ""} onClick={() => setPrep(x)}>{x}</button>
+            ))}
+          </nav>
+          {prep === "체크리스트" && <Checklist p={current} update={update} />}
+          {prep === "특약" && <Clauses />}
+          {prep === "일정" && <Schedule p={current} update={update} />}
+        </>
       )}
       {tab === "상담" && <Contacts />}
+
+      <nav className="bottomnav" aria-label="메뉴">
+        {TABS.map((t) => (
+          <button key={t.id} className={t.id === tab ? "on" : ""} onClick={() => setTab(t.id)} aria-current={t.id === tab ? "page" : undefined}>
+            <span aria-hidden>{t.icon}</span>
+            {t.id}
+          </button>
+        ))}
+      </nav>
 
       <footer className="foot">
         <button className="ghost" onClick={() => exportJson(list)}>백업 내보내기</button>
@@ -256,16 +296,51 @@ function Calculator({ p, update, goContacts }: { p: Property; update: (x: Partia
   const i = p.input;
   const set = (patch: Partial<RiskInput>) => update({ input: { ...i, ...patch } });
   const r = useMemo(() => assessRisk(i), [i]);
+  const steps = nextSteps(i);
+  const go = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
 
   return (
     <>
-      <MarketLookup
-        query={p.market ?? defaultQuery()}
-        setQuery={(market) => update({ market })}
-        applyPrice={(v) => set({ marketPrice: v })}
-        markUncertain={() => set({ flags: { ...i.flags, priceUncertain: true } })}
-      />
-      <section className="card">
+      <section className="card row2">
+        <label>이름<input value={p.name} onChange={(e) => update({ name: e.target.value })} /></label>
+        <label>주소<input value={p.address} placeholder="예: 인천 부평구 …" onChange={(e) => update({ address: e.target.value })} /></label>
+      </section>
+
+      <section className={`card summary ${r ? r.level : ""}`}>
+        {r ? (
+          <p className="sumline">
+            <b>{LEVEL_LABEL[r.level]}{r.provisional ? " (잠정)" : ""}</b>
+            <span>전세가율 {Math.round(r.jeonseRatio * 100)}%</span>
+            <button className="small" onClick={() => go("result")}>결과 보기 ↓</button>
+          </p>
+        ) : (
+          <p className="sumline"><b>결과를 보려면 매매 시세와 내 보증금이 필요해요</b></p>
+        )}
+        {r?.provisional && <p className="small">아직 모르는 값이 있어 실제로는 더 나쁠 수 있어요. 아래 할 일을 채우면 정확해져요.</p>}
+        {steps.length > 0 ? (
+          <>
+            <h3>다음 할 일 ({steps.length})</h3>
+            <ol className="steps">
+              {steps.map((s) => (
+                <li key={s.id}><button className="linkbtn" onClick={() => go(s.where)}>{s.text}</button></li>
+              ))}
+            </ol>
+          </>
+        ) : (
+          <p className="small">입력과 서류 확인을 마쳤어요. 결과와 위험 신호를 보고, 계약 전에 전문가 점검도 받아 보세요.</p>
+        )}
+      </section>
+
+      <details id="market" className="card fold" open={!i.marketPrice}>
+        <summary><h2>실거래가로 시세 불러오기</h2></summary>
+        <MarketLookup
+          query={p.market ?? defaultQuery()}
+          setQuery={(market) => update({ market })}
+          applyPrice={(v) => set({ marketPrice: v })}
+          markUncertain={() => set({ flags: { ...i.flags, priceUncertain: true } })}
+        />
+      </details>
+      <section id="money" className="card">
         <h2>금액 입력</h2>
         <div className="grid">
           <Money label="매매 시세" value={i.marketPrice} onChange={(v) => set({ marketPrice: v })} hint="실거래가 기준" />
@@ -286,7 +361,7 @@ function Calculator({ p, update, goContacts }: { p: Property; update: (x: Partia
         <p className="muted small">근저당은 실제 대출액이 아니라 등기부의 채권최고액(보통 대출의 120~130%)을 넣어요. 그만큼 보수적으로 계산돼요.</p>
       </section>
 
-      <section className="card">
+      <section id="docs" className="card">
         <h2>서류에서 확인한 것</h2>
         {DOC_GROUPS.map((g) => (
           <div key={g.check} className="docgroup">
@@ -311,7 +386,7 @@ function Calculator({ p, update, goContacts }: { p: Property; update: (x: Partia
       {!r ? (
         <section className="card muted">매매 시세와 내 보증금을 넣으면 결과가 나와요.</section>
       ) : (
-        <section className={`card result ${r.level}`}>
+        <section id="result" className={`card result ${r.level}`}>
           <h2>결과: {LEVEL_LABEL[r.level]}</h2>
           {r.provisional && (
             <p className="errbox">

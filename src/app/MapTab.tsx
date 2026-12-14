@@ -275,7 +275,7 @@ function PointDetail({ point, all, gu, onUseDeal, onDong }: { point: MapPoint; a
           ))}
         </tbody>
       </table>
-      <p className="muted small">&lsquo;계산하기&rsquo;를 누르면 새 후보로 계산 탭에 값이 채워져요 (기존 후보 값은 그대로 둬요). 전·월세는 같은 건물(없으면 같은 동)·비슷한 면적의 매매 중앙값을 시세로 넣어요.</p>
+      <p className="muted small">&lsquo;계산하기&rsquo;를 누르면 새 후보로 점검 화면에 값이 채워져요 (기존 후보 값은 그대로 둬요). 전·월세는 같은 건물(없으면 같은 동)·비슷한 면적의 매매 중앙값을 시세로 넣어요.</p>
     </section>
   );
 }

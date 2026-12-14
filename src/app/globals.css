@@ -19,9 +19,6 @@ textarea { resize: vertical; }
 button, .btn { font: inherit; padding: 9px 14px; border-radius: 8px; border: 1px solid var(--line); background: #fff; cursor: pointer; color: var(--text); text-decoration: none; display: inline-block; }
 button.primary, .btn.primary { background: var(--brand); color: #fff; border-color: var(--brand); }
 button.ghost, .ghost { background: transparent; }
-.tabs { display: flex; gap: 4px; overflow-x: auto; position: sticky; top: env(safe-area-inset-top); background: var(--bg); padding: 8px 0; z-index: 2; }
-.tabs button { flex: 1; white-space: nowrap; }
-.tabs button.on { background: var(--brand); color: #fff; border-color: var(--brand); }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
 .money { display: flex; align-items: center; gap: 6px; } .money span { font-weight: 400; color: var(--muted); white-space: nowrap; flex-shrink: 0; }
 .hint { font-weight: 400; color: var(--muted); font-size: .8rem; }
@@ -92,3 +89,31 @@ button.small { padding: 4px 10px; min-height: 32px; font-size: .85rem; }
 .cmp-grid { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; }
 .cmp-grid span { color: #666; }
 .cmp-grid .bad { color: var(--danger); }
+/* 아래쪽 메뉴 */
+.wrap { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+.bottomnav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 1000; display: flex; justify-content: center; background: #fff; border-top: 1px solid var(--line); padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); }
+.bottomnav button { flex: 1; max-width: 150px; display: flex; flex-direction: column; align-items: center; gap: 2px; border: 0; background: transparent; font-size: .78rem; padding: 6px 0; color: var(--muted); border-radius: 10px; }
+.bottomnav button span { font-size: 1.3rem; line-height: 1; }
+.bottomnav button.on { color: var(--brand); font-weight: 700; background: #eef3fd; }
+.seg { display: flex; gap: 6px; margin: 12px 0 0; }
+.seg button { flex: 1; }
+.seg button.on { background: var(--brand); color: #fff; border-color: var(--brand); }
+.summary { border-width: 2px; }
+.summary.ok { border-color: var(--ok); } .summary.warn { border-color: #e0b04a; } .summary.danger { border-color: var(--danger); }
+.sumline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0; }
+.sumline b { font-size: 1.05rem; }
+.summary.ok .sumline b { color: var(--ok); } .summary.warn .sumline b { color: var(--warn); } .summary.danger .sumline b { color: var(--danger); }
+.sumline button { margin-left: auto; }
+.steps { margin: 0; padding-left: 22px; }
+.steps li { margin: 4px 0; }
+.linkbtn { display: inline; border: 0; background: none; padding: 2px 0; min-height: 0; text-align: left; color: var(--brand); font-size: .95rem; }
+.linkbtn::after { content: " →"; }
+details.fold > summary { list-style: none; margin: 0; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary h2 { display: inline; margin: 0; }
+details.fold > summary::after { content: " ▾"; color: var(--muted); }
+details.fold[open] > summary { margin-bottom: 12px; }
+details.fold[open] > summary::after { content: " ▴"; }
+.howto { padding-left: 20px; margin: 0 0 8px; } .howto li { margin-bottom: 6px; }
+.start { border-color: var(--brand); }
+#market, #money, #docs, #result { scroll-margin-top: 12px; }
