@@ -118,24 +118,51 @@ function detectPrice(text: string): Pick<ListingDraft, "kind" | "deposit" | "mon
   return { kind: pick.kind, deposit: parseMan(m[1]) };
 }
 
+/**
+ * 면적을 읽는다. 값마다 라벨(전용·공급·계약)을 붙여 모은 뒤 '전용'으로 적힌 값만 전용면적으로 확정한다.
+ * 공급·계약면적은 전용보다 커서 시세를 부풀리므로 절대 전용으로 쓰지 않는다.
+ */
 function detectArea(text: string): Pick<ListingDraft, "area" | "areaFromPyeong" | "areaExclusive"> {
-  const num = (s: string) => Math.round(Number(s) * 100) / 100;
+  const round = (x: number) => Math.round(x * 100) / 100;
   const unit = "(?:㎡|m²|m2|제곱미터)";
   const n = "(\\d+(?:\\.\\d+)?)";
-  const label = "(?:(?:전용|공급|계약)(?:면적)?\\s*:?\\s*)?";
-  // 1) 두 면적을 '/'로 함께 적은 경우 ('84/59㎡', '84㎡/59㎡', '공급 84㎡ / 전용 59㎡').
-  //    어느 쪽이 전용인지 순서가 사이트마다 달라 작은 값을 전용으로 본다 (큰 값으로 시세를 부풀리지 않도록).
-  const pair = text.match(new RegExp(`${label}${n}\\s*${unit}?\\s*\\/\\s*${label}${n}\\s*${unit}`));
-  if (pair) return { area: num(String(Math.min(Number(pair[1]), Number(pair[2])))), areaExclusive: true };
-  // 2) '전용 59㎡'처럼 전용이 바로 붙은 값. '공급/전용 84㎡'처럼 라벨이 쌍으로 붙어 값이 하나뿐이면 어느 쪽인지 몰라 쓰지 않는다.
-  const excl = [...text.matchAll(new RegExp(`(?<![\\/·,]\\s*)전용(?:면적)?(?!\\s*[\\/·,])\\s*:?\\s*${n}\\s*${unit}`, "g"))];
-  if (excl.length) return { area: num(String(Math.min(...excl.map((m) => Number(m[1]))))), areaExclusive: true };
-  // 3) 그 밖의 ㎡ 값은 전용인지 알 수 없다. '공급·계약면적'으로 적힌 값과 라벨이 쌍으로 붙은 값은 읽지 않는다.
-  const skip = "(?<!(?:공급|계약|전용)(?:면적)?\\s*:?\\s*)";
-  const one = text.match(new RegExp(`${skip}(?<![\\d.])${n}\\s*${unit}`));
-  if (one) return { area: num(one[1]), areaExclusive: false };
-  const py = text.match(new RegExp(`${skip}(?<![\\d.])${n}\\s*평`));
-  if (py) return { area: num(String(Number(py[1]) * PYEONG)), areaFromPyeong: true, areaExclusive: false };
+  const L = "(전용|공급|계약)(?:면적)?";
+  let t = text;
+  const exclusive: number[] = [];
+  const take = (re: RegExp, on: (m: RegExpMatchArray) => void) => {
+    t = t.replace(re, (...args) => {
+      on(args as unknown as RegExpMatchArray);
+      return " ".repeat(String(args[0]).length);
+    });
+  };
+  // 1) 라벨이 쌍으로 붙은 값: '공급/전용 84㎡/59㎡', '전용/공급 59/84㎡' → 순서대로 짝짓는다.
+  take(new RegExp(`${L}\\s*\\/\\s*${L}\\s*:?\\s*${n}\\s*${unit}?\\s*\\/\\s*${n}\\s*${unit}`, "g"), (m) => {
+    if (m[1] === "전용") exclusive.push(Number(m[3]));
+    if (m[2] === "전용") exclusive.push(Number(m[4]));
+  });
+  // 라벨만 쌍이고 값이 하나면 ('공급/전용 84㎡') 어느 쪽인지 모르므로 버린다.
+  take(new RegExp(`${L}\\s*\\/\\s*${L}\\s*:?\\s*${n}\\s*${unit}`, "g"), () => {});
+  // 2) 라벨이 바로 붙은 값: '전용 59㎡', '공급 84㎡', '계약면적: 110㎡'
+  take(new RegExp(`${L}\\s*:?\\s*${n}\\s*${unit}`, "g"), (m) => {
+    if (m[1] === "전용") exclusive.push(Number(m[2]));
+  });
+  // 라벨 붙은 평 값도 여기서 소비해 아래에서 다시 읽지 않는다 (전용 평은 환산값이라 확인 필요로 둔다).
+  let labeledPyeong: number | undefined;
+  take(new RegExp(`${L}\\s*:?\\s*${n}\\s*평`, "g"), (m) => {
+    if (m[1] === "전용" && labeledPyeong === undefined) labeledPyeong = Number(m[2]);
+  });
+  if (exclusive.length) return { area: round(Math.min(...exclusive)), areaExclusive: true };
+  // 3) 라벨 없는 쌍 '84/59㎡', '84㎡/59㎡' → 보통 공급/전용. 작은 값을 전용으로 본다.
+  const pair = t.match(new RegExp(`(?<![\\d.])${n}\\s*${unit}?\\s*\\/\\s*${n}\\s*${unit}`));
+  if (pair) return { area: round(Math.min(Number(pair[1]), Number(pair[2]))), areaExclusive: true };
+  // 4) 라벨 없는 ㎡·평 값은 전용인지 알 수 없다 (사용자가 확인해야 시세 자동 추정).
+  const one = t.match(new RegExp(`(?<![\\d.])${n}\\s*${unit}`));
+  if (one) return { area: round(Number(one[1])), areaExclusive: false };
+  const py = labeledPyeong ?? (() => {
+    const m = t.match(new RegExp(`(?<![\\d.])${n}\\s*평`));
+    return m ? Number(m[1]) : undefined;
+  })();
+  if (py !== undefined) return { area: round(py * PYEONG), areaFromPyeong: true, areaExclusive: false };
   return {};
 }
 
