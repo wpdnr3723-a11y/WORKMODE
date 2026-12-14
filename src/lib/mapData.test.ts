@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseGeocode } from "./geo";
 import type { Deal } from "./market";
-import { defaultFilter, dongStats, filterMapDeals, groupByAddress, listingSearchUrl, priceReference } from "./mapData";
+import { defaultFilter, dongStats, filterMapDeals, groupByAddress, groupByCoord, listingSearchUrl, priceReference } from "./mapData";
 
 const d = (o: Partial<Deal>): Deal => ({
   kind: "sale", name: "A빌라", dong: "십정동", jibun: "1", area: 59, floor: "2", buildYear: 2015,
@@ -47,6 +47,18 @@ describe("aggregation", () => {
     expect(priceReference(deals[2], deals)).toEqual({ price: 20000, count: 1, basis: "building" });
     expect(priceReference(d({ kind: "jeonse", name: "C빌라" }), deals)).toEqual({ price: 21000, count: 2, basis: "dong" });
     expect(priceReference(d({ kind: "jeonse", dong: "없는동" }), deals)).toBeNull();
+  });
+
+  it("does not treat same-name buildings at other jibun as same building", () => {
+    const all = [d({ amount: 50000, jibun: "99" }), d({ amount: 20000, jibun: "2", name: "B빌라" })];
+    expect(priceReference(d({ kind: "jeonse", jibun: "1" }), all)).toEqual({ price: 35000, count: 2, basis: "dong" });
+    expect(priceReference(d({ kind: "jeonse", jibun: "99" }), all)).toEqual({ price: 50000, count: 1, basis: "building" });
+  });
+
+  it("groups points with identical coordinates", () => {
+    const pt = (key: string, lat: number) => ({ key, lat, lng: 126.7, approx: true, dong: "십정동", jibun: key, deals: [] });
+    const g = groupByCoord([pt("a", 37.5), pt("b", 37.5), pt("c", 37.6)]);
+    expect(g.map((x) => x.points.map((p) => p.key))).toEqual([["a", "b"], ["c"]]);
   });
 
   it("builds listing search url", () => {

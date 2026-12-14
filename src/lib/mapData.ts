@@ -116,7 +116,10 @@ export type PriceRef = { price: number; count: number; basis: "building" | "dong
 // 전·월세 거래의 매매 시세 기준: 같은 건물·비슷한 면적 → 없으면 같은 동·비슷한 면적
 export function priceReference(deal: Deal, all: Deal[], tol = 0.1): PriceRef {
   const near = (d: Deal) => d.kind === "sale" && Math.abs(d.area - deal.area) <= deal.area * tol;
-  const building = all.filter((d) => near(d) && d.dong === deal.dong && d.name === deal.name && deal.name !== "");
+  // 같은 건물 = 같은 동·지번 (이름만 같은 다른 건물이 섞이지 않게). 이름이 둘 다 있으면 이름도 같아야 한다.
+  const sameBuilding = (d: Deal) =>
+    deal.jibun !== "" && d.dong === deal.dong && d.jibun === deal.jibun && (!d.name || !deal.name || d.name === deal.name);
+  const building = all.filter((d) => near(d) && sameBuilding(d));
   const pick = building.length ? building : all.filter((d) => near(d) && d.dong === deal.dong);
   const m = median(pick.map((d) => d.amount));
   return m === null ? null : { price: Math.round(m), count: pick.length, basis: building.length ? "building" : "dong" };
@@ -130,4 +133,17 @@ export function listingSearchUrl(gu: string, dong: string | undefined, type: Hou
   const kind = kinds.length === 1 ? KIND_WORD[kinds[0]] : "전월세";
   const q = ["인천", gu, dong, TYPE_WORD[type], kind, "매물"].filter(Boolean).join(" ");
   return `https://search.naver.com/search.naver?query=${encodeURIComponent(q)}`;
+}
+
+/** 같은 좌표에 겹치는 지점들을 묶는다 (동 중심 대체 좌표 등). */
+export type PointGroup = { id: string; lat: number; lng: number; points: MapPoint[] };
+export function groupByCoord(points: MapPoint[]): PointGroup[] {
+  const m = new Map<string, PointGroup>();
+  for (const p of points) {
+    const id = `${p.lat.toFixed(6)},${p.lng.toFixed(6)}`;
+    const g = m.get(id);
+    if (g) g.points.push(p);
+    else m.set(id, { id, lat: p.lat, lng: p.lng, points: [p] });
+  }
+  return [...m.values()];
 }

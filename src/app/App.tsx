@@ -44,14 +44,14 @@ export default function App() {
         input: {
           ...i,
           myDeposit: deal.amount,
-          marketPrice: ref ? ref.price : i.marketPrice,
+          marketPrice: ref ? ref.price : 0, // 근거가 없으면 이전 집 시세를 남기지 않고 비운다
           flags: { ...i.flags, priceUncertain: i.flags.priceUncertain || weak },
         },
       });
       alert(
         ref
           ? `${current.name}에 보증금 ${fmtMan(deal.amount)}, 시세 ${fmtMan(ref.price)}(${ref.basis === "building" ? "같은 건물" : "같은 동"} 매매 ${ref.count}건 중앙값)을 넣었어요.${weak ? " 매매 거래가 적어 '시세 근거 약함'도 체크했어요." : ""}`
-          : `${current.name}에 보증금 ${fmtMan(deal.amount)}을 넣었어요. 비슷한 매매 거래가 없어 시세는 직접 넣어 주세요.`,
+          : `${current.name}에 보증금 ${fmtMan(deal.amount)}을 넣었어요. 비슷한 매매 거래가 없어 시세 칸을 비웠어요. 시세를 직접 확인해 넣어 주세요.`,
       );
     }
     setTab("계산");
