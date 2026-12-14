@@ -1,0 +1,134 @@
+"use client";
+
+import { useState } from "react";
+import { HOUSE_TYPES, INCHEON_GU, type HouseType } from "@/config/regions";
+import type { Deal, MarketSummary } from "@/lib/market";
+import { fmtMan } from "@/lib/risk";
+
+export type MarketQuery = { type: HouseType; lawd: string; dong: string; area?: number; name: string; months: number };
+
+export const defaultQuery = (): MarketQuery => ({ type: "rh", lawd: "28237", dong: "", area: undefined, name: "", months: 6 });
+
+type Resp = { summary: MarketSummary; deals: Deal[]; months: number };
+
+export default function MarketLookup({
+  query,
+  setQuery,
+  applyPrice,
+  markUncertain,
+}: {
+  query: MarketQuery;
+  setQuery: (q: MarketQuery) => void;
+  applyPrice: (man: number) => void;
+  markUncertain: () => void;
+}) {
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [data, setData] = useState<Resp | null>(null);
+  const set = (p: Partial<MarketQuery>) => setQuery({ ...query, ...p });
+
+  const run = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams({ type: query.type, lawd: query.lawd, months: String(query.months) });
+      if (query.dong.trim()) params.set("dong", query.dong.trim());
+      if (query.name.trim()) params.set("name", query.name.trim());
+      if (query.area) params.set("area", String(query.area));
+      const res = await fetch(`/api/market?${params}`);
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error ?? "조회 실패");
+      setData(json);
+    } catch (e) {
+      setData(null);
+      setError(e instanceof Error ? e.message : "조회 실패");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const s = data?.summary;
+  const weak = s && (s.reliability !== "high" || s.newBuildShare >= 0.5);
+
+  return (
+    <section className="card">
+      <h2>실거래가로 시세 불러오기</h2>
+      <div className="grid">
+        <label>주택 유형
+          <select value={query.type} onChange={(e) => set({ type: e.target.value as HouseType })}>
+            {HOUSE_TYPES.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        </label>
+        <label>구·군
+          <select value={query.lawd} onChange={(e) => set({ lawd: e.target.value })}>
+            {INCHEON_GU.map((g) => <option key={g.code} value={g.code}>인천 {g.name}</option>)}
+          </select>
+        </label>
+        <label>동 (선택)
+          <input value={query.dong} placeholder="예: 십정동" onChange={(e) => set({ dong: e.target.value })} />
+        </label>
+        <label>건물·단지명 (선택)
+          <input value={query.name} placeholder="일부만 입력해도 돼요" onChange={(e) => set({ name: e.target.value })} />
+        </label>
+        <label>전용면적 ㎡ (선택, ±10%)
+          <input inputMode="decimal" value={query.area ?? ""} placeholder="예: 59" onChange={(e) => set({ area: Number(e.target.value.replace(/[^0-9.]/g, "")) || undefined })} />
+        </label>
+        <label>기간
+          <select value={query.months} onChange={(e) => set({ months: Number(e.target.value) })}>
+            {[3, 6, 12].map((m) => <option key={m} value={m}>최근 {m}개월</option>)}
+          </select>
+        </label>
+      </div>
+      <p><button className="primary" onClick={run} disabled={loading}>{loading ? "조회 중…" : "실거래가 조회"}</button></p>
+
+      {error && <p className="errbox">{error}</p>}
+
+      {s && (
+        <>
+          <div className="stats">
+            <div className="stat"><span className="muted small">매매 중앙값 ({s.saleCount}건)</span><b>{s.saleMedian ? fmtMan(s.saleMedian) : "-"}</b></div>
+            <div className="stat"><span className="muted small">전세 중앙값 ({s.jeonseCount}건)</span><b>{s.jeonseMedian ? fmtMan(s.jeonseMedian) : "-"}</b></div>
+            <div className="stat"><span className="muted small">이 조건의 전세가율</span><b>{s.marketJeonseRatio ? `${Math.round(s.marketJeonseRatio * 100)}%` : "-"}</b></div>
+            <div className="stat"><span className="muted small">시세 신뢰도</span><b>{s.reliability === "high" ? "보통 이상" : s.reliability === "low" ? "낮음" : "거래 없음"}</b></div>
+          </div>
+
+          {weak && (
+            <p className="warnbox">
+              {s.reliability !== "high" && `매매 거래가 ${s.saleCount}건뿐이라 시세를 믿기 어려워요. `}
+              {s.newBuildShare >= 0.5 && "거래 대부분이 최근 3년 내 신축이에요. 신축 빌라는 분양가가 부풀려진 경우가 많아요. "}
+              공시가격으로도 꼭 다시 계산해 보세요.
+              <br /><button onClick={markUncertain}>「시세 근거 약함」 체크하기</button>
+            </p>
+          )}
+          {s.marketJeonseRatio && s.marketJeonseRatio > 0.8 && (
+            <p className="warnbox">이 지역·조건은 전세가율이 80%를 넘어요. 깡통전세가 많이 나오는 구간이에요.</p>
+          )}
+          {s.saleMedian && (
+            <p><button onClick={() => applyPrice(s.saleMedian!)}>매매 중앙값 {fmtMan(s.saleMedian)}을 시세로 입력</button></p>
+          )}
+
+          {data!.deals.length > 0 && (
+            <details>
+              <summary>최근 거래 {Math.min(20, data!.deals.length)}건 보기</summary>
+              <table>
+                <thead><tr><th>날짜</th><th>구분</th><th>건물</th><th>㎡</th><th>금액</th></tr></thead>
+                <tbody>
+                  {data!.deals.slice(0, 20).map((d, i) => (
+                    <tr key={i}>
+                      <td>{d.date.slice(2)}</td>
+                      <td>{d.kind === "sale" ? "매매" : "전세"}</td>
+                      <td>{d.name} <span className="muted small">{d.dong}{d.buildYear ? ` · ${d.buildYear}년` : ""}</span></td>
+                      <td>{d.area}</td>
+                      <td>{fmtMan(d.amount)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </details>
+          )}
+          <p className="muted small">출처: 국토교통부 실거래가 공개 자료 (해제 거래 제외, 월세 제외). 계약 신고 기한 때문에 최근 1개월은 덜 잡힐 수 있어요.</p>
+        </>
+      )}
+    </section>
+  );
+}

@@ -61,3 +61,7 @@ th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--line
 .filebtn { flex-direction: row; font-weight: 400; padding: 9px 14px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
 .filebtn input { display: none; }
 @media (max-width: 520px) { .row2 { grid-template-columns: 1fr; } }
+.errbox { background: var(--dangerbg); color: var(--danger); padding: 10px; border-radius: 8px; }
+.warnbox { background: var(--warnbg); color: var(--warn); padding: 10px; border-radius: 8px; }
+.warnbox button { margin-top: 6px; }
+details summary { cursor: pointer; margin: 8px 0; }

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { emptyInput, type RiskInput } from "./risk";
+import type { MarketQuery } from "@/app/MarketLookup";
 
 export type Dates = {
   contract?: string; // 계약일
@@ -18,6 +19,7 @@ export type Property = {
   checks: Record<string, boolean>;
   memo: string;
   dates: Dates;
+  market?: MarketQuery;
 };
 
 const KEY = "jeonse-guard:v1";

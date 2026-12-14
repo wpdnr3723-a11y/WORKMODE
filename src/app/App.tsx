@@ -6,6 +6,7 @@ import { RULES } from "@/config/rules";
 import { CLAUSES, STAGES } from "@/data/checklist";
 import { assessRisk, fmtMan, type Level, type RiskInput } from "@/lib/risk";
 import { buildReminders, toIcs } from "@/lib/schedule";
+import MarketLookup, { defaultQuery } from "./MarketLookup";
 import { download, exportJson, newProperty, normalize, useProperties, type Property } from "@/lib/store";
 
 const TABS = ["계산", "체크리스트", "특약", "일정", "비교", "상담"] as const;
@@ -140,6 +141,12 @@ function Calculator({ p, update, goContacts }: { p: Property; update: (x: Partia
 
   return (
     <>
+      <MarketLookup
+        query={p.market ?? defaultQuery()}
+        setQuery={(market) => update({ market })}
+        applyPrice={(v) => set({ marketPrice: v })}
+        markUncertain={() => set({ flags: { ...i.flags, priceUncertain: true } })}
+      />
       <section className="card">
         <h2>금액 입력</h2>
         <div className="grid">
