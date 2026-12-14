@@ -121,15 +121,20 @@ function detectPrice(text: string): Pick<ListingDraft, "kind" | "deposit" | "mon
 function detectArea(text: string): Pick<ListingDraft, "area" | "areaFromPyeong" | "areaExclusive"> {
   const num = (s: string) => Math.round(Number(s) * 100) / 100;
   const unit = "(?:㎡|m²|m2|제곱미터)";
-  const excl = text.match(new RegExp(`전용(?:면적)?\\s*:?\\s*(\\d+(?:\\.\\d+)?)\\s*${unit}`));
-  if (excl) return { area: num(excl[1]), areaExclusive: true };
-  // '84/59㎡' 처럼 공급/전용을 함께 적으면 작은 쪽이 전용 (순서가 바뀌어도 큰 값을 전용으로 쓰지 않도록)
-  const pair = text.match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*\\/\\s*(\\d+(?:\\.\\d+)?)\\s*${unit}`));
+  const n = "(\\d+(?:\\.\\d+)?)";
+  const label = "(?:(?:전용|공급|계약)(?:면적)?\\s*:?\\s*)?";
+  // 1) 두 면적을 '/'로 함께 적은 경우 ('84/59㎡', '84㎡/59㎡', '공급 84㎡ / 전용 59㎡').
+  //    어느 쪽이 전용인지 순서가 사이트마다 달라 작은 값을 전용으로 본다 (큰 값으로 시세를 부풀리지 않도록).
+  const pair = text.match(new RegExp(`${label}${n}\\s*${unit}?\\s*\\/\\s*${label}${n}\\s*${unit}`));
   if (pair) return { area: num(String(Math.min(Number(pair[1]), Number(pair[2])))), areaExclusive: true };
-  // 그 밖의 ㎡ 값은 전용인지 알 수 없다. '공급·계약면적'으로 적힌 값은 아예 읽지 않는다.
-  const one = text.match(new RegExp(`(?<!(?:공급|계약)(?:면적)?\\s*:?\\s*)(?<![\\d.])(\\d+(?:\\.\\d+)?)\\s*${unit}`));
+  // 2) '전용 59㎡'처럼 전용이 바로 붙은 값. '공급/전용 84㎡'처럼 라벨이 쌍으로 붙어 값이 하나뿐이면 어느 쪽인지 몰라 쓰지 않는다.
+  const excl = [...text.matchAll(new RegExp(`(?<![\\/·,]\\s*)전용(?:면적)?(?!\\s*[\\/·,])\\s*:?\\s*${n}\\s*${unit}`, "g"))];
+  if (excl.length) return { area: num(String(Math.min(...excl.map((m) => Number(m[1]))))), areaExclusive: true };
+  // 3) 그 밖의 ㎡ 값은 전용인지 알 수 없다. '공급·계약면적'으로 적힌 값과 라벨이 쌍으로 붙은 값은 읽지 않는다.
+  const skip = "(?<!(?:공급|계약|전용)(?:면적)?\\s*:?\\s*)";
+  const one = text.match(new RegExp(`${skip}(?<![\\d.])${n}\\s*${unit}`));
   if (one) return { area: num(one[1]), areaExclusive: false };
-  const py = text.match(/(?<!(?:공급|계약)(?:면적)?\s*:?\s*)(?<![\d.])(\d+(?:\.\d+)?)\s*평/);
+  const py = text.match(new RegExp(`${skip}(?<![\\d.])${n}\\s*평`));
   if (py) return { area: num(String(Number(py[1]) * PYEONG)), areaFromPyeong: true, areaExclusive: false };
   return {};
 }

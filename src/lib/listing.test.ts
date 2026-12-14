@@ -83,6 +83,12 @@ describe("listing → calculator", () => {
     expect(parseListing("아파트 84/59㎡")).toMatchObject({ area: 59, areaExclusive: true });
     expect(parseListing("아파트 59/84㎡")).toMatchObject({ area: 59, areaExclusive: true });
     expect(parseListing("빌라 공급 25평").area).toBeUndefined();
+    expect(parseListing("부평구 십정동 아파트 전세 1억 8천 공급/전용 84㎡/59㎡")).toMatchObject({ area: 59, areaExclusive: true });
+    expect(parseListing("아파트 공급 84㎡ / 전용 59㎡")).toMatchObject({ area: 59, areaExclusive: true });
+    expect(parseListing("아파트 전용/공급 59/84㎡")).toMatchObject({ area: 59, areaExclusive: true });
+    expect(parseListing("아파트 전용 59.9㎡ 공급 84㎡")).toMatchObject({ area: 59.9, areaExclusive: true });
+    // 라벨이 쌍인데 값이 하나뿐이면 어느 쪽인지 모른다.
+    expect(parseListing("아파트 공급/전용 84㎡").area).toBeUndefined();
     const d = parseListing("인천 부평구 십정동 아파트 전세 1억 8천 84㎡");
     expect(marketQueryFor(d)).toBeNull();
   });
