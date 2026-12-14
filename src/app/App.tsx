@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { CONTACTS, CONTACTS_CHECKED_AT, LINKS } from "@/config/contacts";
 import { RULES, pct } from "@/config/rules";
 import { CLAUSES, STAGES } from "@/data/checklist";
@@ -8,9 +8,12 @@ import { assessRisk, emptyInput, fmtMan, type Level, type RiskInput } from "@/li
 import { buildReminders, toIcs } from "@/lib/schedule";
 import MarketLookup, { defaultQuery } from "./MarketLookup";
 import MapTab, { type UseDeal } from "./MapTab";
-import { cancelNotifications, isNative, saveFile, scheduleNotifications } from "@/lib/native";
+import CompareTab, { type AddListing } from "./Listings";
+import { cancelNotifications, isNative, onSharedText, saveFile, scheduleNotifications } from "@/lib/native";
 import { exportJson, newProperty, normalize, useProperties, type Property } from "@/lib/store";
 import { inputFromDeal } from "@/lib/mapData";
+import { inputFromListing, marketQueryFor, priceFromSummary, SOURCE_NAME } from "@/lib/listing";
+import { fetchMarketSummary } from "@/lib/marketClient";
 
 const TABS = ["계산", "지도", "체크리스트", "특약", "일정", "비교", "상담"] as const;
 type Tab = (typeof TABS)[number];
@@ -25,6 +28,18 @@ export default function App() {
   const { list, setList, loaded } = useProperties();
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("계산");
+  const [shared, setShared] = useState("");
+  const clearShared = useCallback(() => setShared(""), []);
+
+  // 다른 앱(네이버부동산·직방 등)에서 공유한 매물 문구를 받으면 비교 탭의 '매물 담기'로 보낸다.
+  useEffect(
+    () =>
+      onSharedText((text) => {
+        setShared(text);
+        setTab("비교");
+      }),
+    [],
+  );
 
   const current = list.find((p) => p.id === currentId) ?? list[0];
 
@@ -59,6 +74,56 @@ export default function App() {
         "등기부를 아직 확인하지 않아 근저당·선순위 보증금·공시가격이 비어 있어요. 결과는 잠정이니 등기부 값을 꼭 넣어 주세요.",
     );
     setTab("계산");
+  };
+
+  // 다른 사이트에서 담은 매물을 새 후보로 만들고, 가능하면 같은 동 실거래 매매 중앙값을 시세로 채운다.
+  const addListing: AddListing = async (d) => {
+    const typeWord = d.house === "apt" ? "아파트" : d.house === "officetel" ? "오피스텔" : d.house === "rh" ? "빌라" : "";
+    const kindWord = d.kind === "sale" ? "매매" : d.kind === "wolse" ? "월세" : d.kind === "jeonse" ? "전세" : "";
+    const q = marketQueryFor(d);
+    const fresh: Property = {
+      ...newProperty(list.length + 1),
+      name: [d.dong ?? d.gu ?? SOURCE_NAME[d.source], typeWord, kindWord].filter(Boolean).join(" "),
+      address: ["인천", d.gu, d.dong].filter(Boolean).join(" "),
+      input: inputFromListing(d),
+      market: q ?? undefined,
+      listing: {
+        url: d.url, source: d.source, title: d.title, kind: d.kind, monthlyRent: d.monthlyRent,
+        area: d.area, house: d.house, addedAt: new Date().toISOString().slice(0, 10),
+      },
+    };
+    const reuse = isBlank(current);
+    const id = reuse ? current.id : fresh.id;
+    setList((l) => (reuse ? l.map((p) => (p.id === id ? { ...fresh, id } : p)) : [...l, { ...fresh, id }]));
+    setCurrentId(id);
+
+    if (!q || d.kind === "sale") return `후보로 담았어요: '${fresh.name}'.${q ? "" : " 시세는 계산 탭에서 직접 넣어 주세요."}`;
+    const where = `${d.gu} ${q.dong || "전체"} ${typeWord}${q.area ? ` 전용 ${q.area}㎡±10%` : ""}`;
+    try {
+      const pr = priceFromSummary(await fetchMarketSummary(q));
+      const note = pr
+        ? `시세 추정: ${where} 최근 ${q.months}개월 매매 ${pr.count}건 중앙값${pr.uncertain ? " (거래가 적어 근거 약함)" : ""}`
+        : `시세 추정 실패: ${where} 최근 ${q.months}개월 매매 거래가 없어요. 시세를 직접 넣어 주세요.`;
+      setList((l) =>
+        l.map((p) =>
+          p.id !== id
+            ? p
+            : {
+                ...p,
+                listing: p.listing && { ...p.listing, priceNote: note },
+                // 사용자가 그새 시세를 직접 넣었으면 덮어쓰지 않는다.
+                input: pr && !p.input.marketPrice
+                  ? { ...p.input, marketPrice: pr.price, flags: { ...p.input.flags, priceUncertain: p.input.flags.priceUncertain || pr.uncertain } }
+                  : p.input,
+              },
+        ),
+      );
+      return `후보로 담았어요: '${fresh.name}'. ${note}`;
+    } catch (e) {
+      const note = `시세 조회 실패 (${e instanceof Error ? e.message : "알 수 없음"}). 시세를 직접 넣어 주세요.`;
+      setList((l) => l.map((p) => (p.id === id && p.listing ? { ...p, listing: { ...p.listing, priceNote: note } } : p)));
+      return `후보로 담았어요: '${fresh.name}'. ${note}`;
+    }
   };
 
   if (!loaded || !current) return <main className="wrap">불러오는 중…</main>;
@@ -112,7 +177,9 @@ export default function App() {
       {tab === "체크리스트" && <Checklist p={current} update={update} />}
       {tab === "특약" && <Clauses />}
       {tab === "일정" && <Schedule p={current} update={update} />}
-      {tab === "비교" && <Compare list={list} pick={(id) => { setCurrentId(id); setTab("계산"); }} />}
+      {tab === "비교" && (
+        <CompareTab list={list} pick={(id) => { setCurrentId(id); setTab("계산"); }} onAdd={addListing} shared={shared} clearShared={clearShared} />
+      )}
       {tab === "상담" && <Contacts />}
 
       <footer className="foot">
@@ -430,33 +497,6 @@ function Schedule({ p, update }: { p: Property; update: (x: Partial<Property>) =
           )}
         </>
       )}
-    </section>
-  );
-}
-
-function Compare({ list, pick }: { list: Property[]; pick: (id: string) => void }) {
-  return (
-    <section className="card">
-      <h2>후보 집 비교</h2>
-      <table>
-        <thead><tr><th>이름</th><th>보증금</th><th>전세가율</th><th>부채비율</th><th>판정</th><th>체크</th></tr></thead>
-        <tbody>
-          {list.map((p) => {
-            const r = assessRisk(p.input);
-            const done = Object.values(p.checks).filter(Boolean).length;
-            return (
-              <tr key={p.id} onClick={() => pick(p.id)} className="clickable">
-                <td>{p.name}</td>
-                <td>{p.input.myDeposit ? fmtMan(p.input.myDeposit) : "-"}</td>
-                <td>{r ? `${Math.round(r.jeonseRatio * 100)}%` : "-"}</td>
-                <td>{r ? `${Math.round(r.totalRatio * 100)}%` : "-"}</td>
-                <td>{r ? <span className={`pill ${r.level}`}>{LEVEL_LABEL[r.level]}</span> : "-"}</td>
-                <td>{done}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
     </section>
   );
 }

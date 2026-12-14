@@ -1,7 +1,9 @@
 // 다른 사이트(네이버부동산·직방·다방 등)에서 공유한 매물 문구를 읽어 후보로 담기 위한 순수 함수.
 // 자동으로 읽은 값은 '추정'이다. 화면에서 사용자가 확인·수정한 뒤 담는다.
 import { INCHEON_GU, type HouseType } from "@/config/regions";
-import type { DealKind } from "./market";
+import type { DealKind, MarketSummary } from "./market";
+import { RULES } from "@/config/rules";
+import { emptyInput, type RiskInput } from "./risk";
 
 export type ListingSource = "naver" | "zigbang" | "dabang" | "peterpan" | "kb" | "other";
 export type ListingHouse = HouseType | "officetel";
@@ -171,3 +173,38 @@ export const LISTING_SITES: { source: ListingSource; home: string }[] = [
   { source: "peterpan", home: "https://www.peterpanz.com/" },
   { source: "kb", home: "https://kbland.kr/" },
 ];
+
+/** 후보에 함께 저장하는 매물 정보 (원래 링크·출처와 공유 문구에서 읽은 값) */
+export type ListingMeta = {
+  url?: string;
+  source: ListingSource;
+  title: string;
+  kind?: DealKind;
+  monthlyRent?: number;
+  area?: number;
+  house?: ListingHouse;
+  addedAt: string; // YYYY-MM-DD
+  priceNote?: string; // 시세를 어디서 추정했는지
+};
+
+/**
+ * 매물로 새 계산 입력을 만든다. 등기부·서류는 아직 안 봤으므로 기본값(미확인)이 그대로 남아
+ * 결과는 잠정으로 보인다. 시세는 실거래 조회가 끝나야 채운다 (그 전에는 0 = 모름).
+ */
+export function inputFromListing(d: Pick<ListingDraft, "kind" | "deposit">): RiskInput {
+  const base = emptyInput();
+  if (d.kind === "sale") return { ...base, marketPrice: d.deposit ?? 0 };
+  return { ...base, myDeposit: d.deposit ?? 0 };
+}
+
+/** 실거래 시세를 찾을 수 있는 조건이면 조회 조건을 돌려준다 (오피스텔·구 모름은 조회하지 않음). */
+export function marketQueryFor(d: Pick<ListingDraft, "guCode" | "dong" | "area" | "house">) {
+  if (!d.guCode || (d.house !== "apt" && d.house !== "rh")) return null;
+  return { type: d.house, lawd: d.guCode, dong: d.dong ?? "", area: d.area, name: "", months: 6 };
+}
+
+/** 조회한 매매 중앙값을 시세로 쓸지와, 근거가 약한지 */
+export function priceFromSummary(s: MarketSummary): { price: number; uncertain: boolean; count: number } | null {
+  if (!s.saleMedian || s.saleCount === 0) return null;
+  return { price: s.saleMedian, uncertain: s.saleCount < RULES.marketMinSales, count: s.saleCount };
+}

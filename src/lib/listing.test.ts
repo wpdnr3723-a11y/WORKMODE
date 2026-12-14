@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseListing, parseMan } from "./listing";
+import { inputFromListing, marketQueryFor, parseListing, parseMan, priceFromSummary } from "./listing";
 
 describe("parseMan", () => {
   it("reads Korean money", () => {
@@ -46,5 +46,26 @@ describe("parseListing", () => {
 
   it("ignores building numbers like 101동", () => {
     expect(parseListing("서구 101동 아파트 전세 2억").dong).toBeUndefined();
+  });
+});
+
+
+describe("listing → calculator", () => {
+  it("does not invent a market price for rentals", () => {
+    const x = inputFromListing({ kind: "jeonse", deposit: 18000 });
+    expect([x.myDeposit, x.marketPrice, x.registryChecked]).toEqual([18000, 0, false]);
+    expect(inputFromListing({ kind: "sale", deposit: 30000 }).marketPrice).toBe(30000);
+  });
+
+  it("only queries market data for supported types with a known gu", () => {
+    expect(marketQueryFor({ guCode: "28237", dong: "십정동", area: 49.5, house: "rh" })).toMatchObject({ type: "rh", lawd: "28237", dong: "십정동", area: 49.5 });
+    expect(marketQueryFor({ guCode: "28237", house: "officetel" })).toBeNull();
+    expect(marketQueryFor({ house: "apt" })).toBeNull();
+  });
+
+  it("marks thin sale data as uncertain", () => {
+    const s = { saleCount: 2, jeonseCount: 3, saleMedian: 21000, jeonseMedian: 17000, salePerM2Median: 400, marketJeonseRatio: 0.8, newBuildShare: 0, reliability: "low" as const };
+    expect(priceFromSummary(s)).toEqual({ price: 21000, uncertain: true, count: 2 });
+    expect(priceFromSummary({ ...s, saleCount: 0, saleMedian: null })).toBeNull();
   });
 });

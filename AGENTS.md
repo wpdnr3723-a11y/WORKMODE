@@ -7,6 +7,7 @@
 - `src/lib/market.ts`, `src/app/api/market/route.ts` 국토부 실거래가 조회. `src/app/api`는 웹 서버 전용이고 모바일 정적 빌드(`scripts/build-mobile.mjs`)에서는 빠진다.
 - `src/lib/mapData.ts`, `src/app/MapTab.tsx`, `src/app/api/map/route.ts`, `src/app/api/tiles/...` 실거래 지도 (VWorld 지오코딩·타일 프록시)
 - `src/lib/server/*` 서버 전용 (인증키 사용): 실거래가 조회, VWorld, CORS
+- `src/lib/listing.ts`, `src/app/Listings.tsx` 다른 사이트 매물 공유 문구 읽기·후보 담기·비교 (Android 공유 받기: `android/.../ShareReceiverPlugin.java`). 매물 사이트 자동 수집(크롤링)은 하지 않는다.
 - `src/lib/schedule.ts` 일정 계산, `src/lib/native.ts` 앱 전용 기능 (알림, 공유)
 - `src/config/*` 판정 기준값, 인천 상담 연락처, 구·군 코드
 - 확인: `npm test`, `npm run lint`, `npm run build`, `npm run build:mobile`
