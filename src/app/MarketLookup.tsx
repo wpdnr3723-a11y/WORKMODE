@@ -130,7 +130,7 @@ export default function MarketLookup({
                   {data!.deals.slice(0, 20).map((d, i) => (
                     <tr key={i}>
                       <td>{d.date.slice(2)}</td>
-                      <td>{d.kind === "sale" ? "매매" : "전세"}</td>
+                      <td>{d.kind === "sale" ? "매매" : d.kind === "jeonse" ? "전세" : `월세 ${d.monthlyRent}`}</td>
                       <td>{d.name} <span className="muted small">{d.dong}{d.buildYear ? ` · ${d.buildYear}년` : ""}</span></td>
                       <td>{d.area}</td>
                       <td>{fmtMan(d.amount)}</td>
@@ -140,7 +140,7 @@ export default function MarketLookup({
               </table>
             </details>
           )}
-          <p className="muted small">출처: 국토교통부 실거래가 공개 자료 (해제 거래 제외, 월세 제외). 계약 신고 기한 때문에 최근 1개월은 덜 잡힐 수 있어요.</p>
+          <p className="muted small">출처: 국토교통부 실거래가 공개 자료 (해제 거래 제외, 전세가율은 월세 제외). 계약 신고 기한 때문에 최근 1개월은 덜 잡힐 수 있어요.</p>
         </>
       )}
     </section>

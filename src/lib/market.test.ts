@@ -30,10 +30,11 @@ describe("market parsing", () => {
     expect(d[0]).toMatchObject({ name: "부평빌라", dong: "십정동", area: 59.8, amount: 21000, date: "2026-11-03", buildYear: 2024 });
   });
 
-  it("keeps only jeonse (monthly rent 0) from rent data", () => {
+  it("splits rent data into jeonse and wolse", () => {
     const d = parseDeals(rentXml, "rent");
-    expect(d).toHaveLength(1);
-    expect(d[0]).toMatchObject({ kind: "jeonse", amount: 17500 });
+    expect(d).toHaveLength(2);
+    expect(d[0]).toMatchObject({ kind: "jeonse", amount: 17500, monthlyRent: 0 });
+    expect(d[1]).toMatchObject({ kind: "wolse", amount: 1000, monthlyRent: 50 });
   });
 
   it("reads legacy Korean tags", () => {
@@ -44,7 +45,7 @@ describe("market parsing", () => {
   it("filters by dong and area, then summarizes", () => {
     const all = [...parseDeals(saleXml, "sale"), ...parseDeals(rentXml, "rent")];
     const f = filterDeals(all, { dong: "십정", area: 59 });
-    expect(f.map((d) => d.amount).sort()).toEqual([17500, 18000, 21000]);
+    expect(f.map((d) => d.amount).sort()).toEqual([1000, 17500, 18000, 21000]);
     const s = summarize(f, new Date("2026-12-14"));
     expect(s.saleMedian).toBe(19500);
     expect(s.jeonseMedian).toBe(17500);

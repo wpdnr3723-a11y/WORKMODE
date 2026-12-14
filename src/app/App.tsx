@@ -7,10 +7,11 @@ import { CLAUSES, STAGES } from "@/data/checklist";
 import { assessRisk, fmtMan, type Level, type RiskInput } from "@/lib/risk";
 import { buildReminders, toIcs } from "@/lib/schedule";
 import MarketLookup, { defaultQuery } from "./MarketLookup";
+import MapTab, { type UseDeal } from "./MapTab";
 import { cancelNotifications, isNative, saveFile, scheduleNotifications } from "@/lib/native";
 import { exportJson, newProperty, normalize, useProperties, type Property } from "@/lib/store";
 
-const TABS = ["계산", "체크리스트", "특약", "일정", "비교", "상담"] as const;
+const TABS = ["계산", "지도", "체크리스트", "특약", "일정", "비교", "상담"] as const;
 type Tab = (typeof TABS)[number];
 
 const LEVEL_LABEL: Record<Level, string> = {
@@ -28,6 +29,33 @@ export default function App() {
 
   const update = (patch: Partial<Property>) =>
     setList((l) => l.map((p) => (p.id === current.id ? { ...p, ...patch } : p)));
+
+  // 지도에서 고른 거래를 지금 후보의 계산 값으로 채운다.
+  const applyMapDeal: UseDeal = (deal, ref, address) => {
+    const i = current.input;
+    if (deal.kind === "sale") {
+      update({ address, input: { ...i, marketPrice: deal.amount } });
+      alert(`${current.name}의 매매 시세를 ${fmtMan(deal.amount)}으로 넣었어요.`);
+    } else {
+      // 매매 시세 근거가 없거나 적으면 '시세 근거 약함'을 켠다 (실제보다 안전하게 보이지 않도록)
+      const weak = !ref || ref.count < RULES.marketMinSales;
+      update({
+        address,
+        input: {
+          ...i,
+          myDeposit: deal.amount,
+          marketPrice: ref ? ref.price : i.marketPrice,
+          flags: { ...i.flags, priceUncertain: i.flags.priceUncertain || weak },
+        },
+      });
+      alert(
+        ref
+          ? `${current.name}에 보증금 ${fmtMan(deal.amount)}, 시세 ${fmtMan(ref.price)}(${ref.basis === "building" ? "같은 건물" : "같은 동"} 매매 ${ref.count}건 중앙값)을 넣었어요.${weak ? " 매매 거래가 적어 '시세 근거 약함'도 체크했어요." : ""}`
+          : `${current.name}에 보증금 ${fmtMan(deal.amount)}을 넣었어요. 비슷한 매매 거래가 없어 시세는 직접 넣어 주세요.`,
+      );
+    }
+    setTab("계산");
+  };
 
   if (!loaded || !current) return <main className="wrap">불러오는 중…</main>;
 
@@ -76,6 +104,7 @@ export default function App() {
       </nav>
 
       {tab === "계산" && <Calculator key={current.id} p={current} update={update} goContacts={() => setTab("상담")} />}
+      {tab === "지도" && <MapTab onUseDeal={applyMapDeal} />}
       {tab === "체크리스트" && <Checklist p={current} update={update} />}
       {tab === "특약" && <Clauses />}
       {tab === "일정" && <Schedule p={current} update={update} />}

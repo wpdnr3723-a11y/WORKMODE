@@ -69,3 +69,15 @@ details summary { cursor: pointer; margin: 8px 0; }
 html { -webkit-text-size-adjust: 100%; }
 button, .btn, select, input { min-height: 44px; }
 .check input, .item summary input { min-height: 0; }
+.mapcard { padding: 8px; }
+.map { height: 60vh; min-height: 320px; border-radius: 8px; z-index: 0; }
+.legend { display: flex; flex-wrap: wrap; gap: 12px; margin: 8px 4px 0; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: middle; }
+.legend i.approx { border: 1px dashed #666; background: transparent; }
+.chips { display: flex; gap: 8px; margin-bottom: 12px; }
+.chip { flex-direction: row; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 99px; font-weight: 400; cursor: pointer; }
+.chip.on { background: var(--brand); color: #fff; border-color: var(--brand); }
+.chip input { display: none; }
+.range { display: flex; align-items: center; gap: 6px; }
+.range span { font-weight: 400; color: var(--muted); }
+button.small { padding: 4px 10px; min-height: 32px; font-size: .85rem; }

@@ -2,8 +2,10 @@
 import type { HouseType } from "@/config/regions";
 import { RULES } from "@/config/rules";
 
+export type DealKind = "sale" | "jeonse" | "wolse";
+
 export type Deal = {
-  kind: "sale" | "jeonse";
+  kind: DealKind;
   name: string; // 단지·건물명
   dong: string; // 법정동
   jibun: string;
@@ -11,7 +13,8 @@ export type Deal = {
   floor: string;
   buildYear: number | null;
   date: string; // YYYY-MM-DD
-  amount: number; // 매매가 또는 전세보증금 (만원)
+  amount: number; // 매매가, 또는 전세·월세 보증금 (만원)
+  monthlyRent: number; // 월세 (만원), 매매·전세는 0
 };
 
 export const ENDPOINTS: Record<HouseType, { sale: string; rent: string }> = {
@@ -78,11 +81,11 @@ export function parseDeals(xml: string, kind: "sale" | "rent"): Deal[] {
       date: [pick(it, TAGS.year), pick(it, TAGS.month).padStart(2, "0"), pick(it, TAGS.day).padStart(2, "0")].join("-"),
     };
     if (kind === "sale") {
-      deals.push({ ...base, kind: "sale", amount: num(pick(it, TAGS.dealAmount)) });
+      deals.push({ ...base, kind: "sale", amount: num(pick(it, TAGS.dealAmount)), monthlyRent: 0 });
     } else {
-      // 월세가 0인 것만 전세로 본다.
-      if (num(pick(it, TAGS.monthlyRent)) !== 0) continue;
-      deals.push({ ...base, kind: "jeonse", amount: num(pick(it, TAGS.deposit)) });
+      // 월세가 0이면 전세, 아니면 월세
+      const rent = num(pick(it, TAGS.monthlyRent));
+      deals.push({ ...base, kind: rent === 0 ? "jeonse" : "wolse", amount: num(pick(it, TAGS.deposit)), monthlyRent: rent });
     }
   }
   return deals;
