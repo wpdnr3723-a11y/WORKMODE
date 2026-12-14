@@ -37,6 +37,22 @@ npm test        # 계산 로직 테스트
 npm run build
 ```
 
+## 모바일 앱 (Android / iOS)
+Capacitor로 같은 화면을 앱으로 감쌉니다. 앱에서는 일정이 **휴대폰 알림**(그날 오전 9시)으로 예약되고, 백업은 **공유하기**로 내보냅니다.
+
+```bash
+# 실거래가 조회용 서버 주소 (웹을 배포한 주소). 없으면 앱에서 실거래가 조회만 꺼집니다.
+export NEXT_PUBLIC_API_BASE=https://내-배포-주소
+npm run build:mobile     # out/ 에 정적 파일 생성 (서버 라우트 *.web.ts 제외)
+npx cap sync
+npx cap open android     # Android Studio에서 실행·서명
+npx cap open ios         # macOS + Xcode 필요
+```
+명령줄로 APK만 만들려면 `cd android && ./gradlew assembleDebug` (Android SDK 필요, `android/local.properties`에 `sdk.dir`).
+
+## 코드 검토 (Codex)
+`scripts/codex-review.sh [기준커밋]` 으로 변경분을 Codex에게 검토받고 결과를 `codex-review.md`에 저장합니다. OpenAI API 키가 필요합니다.
+
 ## 기준값 바꾸기
 - 판정 기준(80%, 70%, HUG 126% 등): `src/config/rules.ts`
 - 상담 연락처: `src/config/contacts.ts` (확인일 함께 수정)

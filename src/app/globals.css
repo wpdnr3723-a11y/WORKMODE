@@ -5,7 +5,7 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; line-height: 1.5; }
-.wrap { max-width: 760px; margin: 0 auto; padding: 16px 14px 48px; }
+.wrap { max-width: 760px; margin: 0 auto; padding: calc(16px + env(safe-area-inset-top)) 14px calc(48px + env(safe-area-inset-bottom)); }
 h1 { margin: 0 0 4px; font-size: 1.5rem; } h1 small { font-size: .9rem; color: var(--brand); margin-left: 6px; }
 h2 { font-size: 1.1rem; margin: 0 0 12px; } h3 { font-size: 1rem; margin: 18px 0 8px; }
 .muted { color: var(--muted); } .small { font-size: .85rem; }
@@ -19,7 +19,7 @@ textarea { resize: vertical; }
 button, .btn { font: inherit; padding: 9px 14px; border-radius: 8px; border: 1px solid var(--line); background: #fff; cursor: pointer; color: var(--text); text-decoration: none; display: inline-block; }
 button.primary, .btn.primary { background: var(--brand); color: #fff; border-color: var(--brand); }
 button.ghost, .ghost { background: transparent; }
-.tabs { display: flex; gap: 4px; overflow-x: auto; position: sticky; top: 0; background: var(--bg); padding: 8px 0; z-index: 2; }
+.tabs { display: flex; gap: 4px; overflow-x: auto; position: sticky; top: env(safe-area-inset-top); background: var(--bg); padding: 8px 0; z-index: 2; }
 .tabs button { flex: 1; white-space: nowrap; }
 .tabs button.on { background: var(--brand); color: #fff; border-color: var(--brand); }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
@@ -65,3 +65,7 @@ th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--line
 .warnbox { background: var(--warnbg); color: var(--warn); padding: 10px; border-radius: 8px; }
 .warnbox button { margin-top: 6px; }
 details summary { cursor: pointer; margin: 8px 0; }
+
+html { -webkit-text-size-adjust: 100%; }
+button, .btn, select, input { min-height: 44px; }
+.check input, .item summary input { min-height: 0; }

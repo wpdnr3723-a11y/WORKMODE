@@ -7,7 +7,8 @@ import { CLAUSES, STAGES } from "@/data/checklist";
 import { assessRisk, fmtMan, type Level, type RiskInput } from "@/lib/risk";
 import { buildReminders, toIcs } from "@/lib/schedule";
 import MarketLookup, { defaultQuery } from "./MarketLookup";
-import { download, exportJson, newProperty, normalize, useProperties, type Property } from "@/lib/store";
+import { isNative, saveFile, scheduleNotifications } from "@/lib/native";
+import { exportJson, newProperty, normalize, useProperties, type Property } from "@/lib/store";
 
 const TABS = ["계산", "체크리스트", "특약", "일정", "비교", "상담"] as const;
 type Tab = (typeof TABS)[number];
@@ -332,9 +333,23 @@ function Schedule({ p, update }: { p: Property; update: (x: Partial<Property>) =
               <li key={idx}><b>{r.date}</b> {r.title}<br /><span className="muted small">{r.detail}</span></li>
             ))}
           </ul>
-          <button className="primary" onClick={() => download(`${p.name}_전세일정.ics`, toIcs(reminders), "text/calendar")}>
-            휴대폰 캘린더에 추가 (.ics)
-          </button>
+          {isNative() ? (
+            <button
+              className="primary"
+              onClick={async () => {
+                try {
+                  const n = await scheduleNotifications(p.id, reminders);
+                  alert(n ? `알림 ${n}개를 예약했어요. 그날 오전 9시에 알려드려요.` : "예약할 앞으로의 일정이 없어요.");
+                } catch (e) {
+                  alert(e instanceof Error ? e.message : "알림 예약에 실패했어요.");
+                }
+              }}
+            >휴대폰 알림 예약</button>
+          ) : (
+            <button className="primary" onClick={() => saveFile(`${p.name}_전세일정.ics`, toIcs(reminders), "text/calendar")}>
+              휴대폰 캘린더에 추가 (.ics)
+            </button>
+          )}
         </>
       )}
     </section>

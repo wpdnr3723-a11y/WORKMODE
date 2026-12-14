@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { emptyInput, type RiskInput } from "./risk";
 import type { MarketQuery } from "@/app/MarketLookup";
+import { saveFile } from "./native";
 
 export type Dates = {
   contract?: string; // 계약일
@@ -65,18 +66,9 @@ export function normalize(p: Partial<Property>): Property {
 }
 
 export function exportJson(list: Property[]) {
-  download(
+  return saveFile(
     `전세안심_백업_${new Date().toISOString().slice(0, 10)}.json`,
     JSON.stringify(list, null, 2),
     "application/json",
   );
-}
-
-export function download(filename: string, text: string, type: string) {
-  const url = URL.createObjectURL(new Blob([text], { type }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
 }

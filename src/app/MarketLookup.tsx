@@ -4,6 +4,8 @@ import { useState } from "react";
 import { HOUSE_TYPES, INCHEON_GU, type HouseType } from "@/config/regions";
 import type { Deal, MarketSummary } from "@/lib/market";
 import { fmtMan } from "@/lib/risk";
+import { API_BASE } from "@/lib/api";
+import { isNative } from "@/lib/native";
 
 export type MarketQuery = { type: HouseType; lawd: string; dong: string; area?: number; name: string; months: number };
 
@@ -35,7 +37,8 @@ export default function MarketLookup({
       if (query.dong.trim()) params.set("dong", query.dong.trim());
       if (query.name.trim()) params.set("name", query.name.trim());
       if (query.area) params.set("area", String(query.area));
-      const res = await fetch(`/api/market?${params}`);
+      if (isNative() && !API_BASE) throw new Error("앱에 실거래가 서버 주소(NEXT_PUBLIC_API_BASE)가 설정되지 않았어요.");
+      const res = await fetch(`${API_BASE}/api/market?${params}`);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error ?? "조회 실패");
       setData(json);
