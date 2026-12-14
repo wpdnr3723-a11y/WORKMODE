@@ -77,7 +77,7 @@ Capacitor로 같은 화면을 앱으로 감쌉니다. 앱에서는 일정이 **�
 ```bash
 # 실거래가 조회용 서버 주소 (웹을 배포한 주소). 없으면 앱에서 실거래가 조회만 꺼집니다.
 export NEXT_PUBLIC_API_BASE=https://내-배포-주소
-npm run build:mobile     # out/ 에 정적 파일 생성 (서버 라우트 *.web.ts 제외)
+npm run build:mobile     # out/ 에 정적 파일 생성 (서버 API src/app/api 는 빌드 중 잠시 제외)
 npx cap sync
 npx cap open android     # Android Studio에서 실행·서명
 npx cap open ios         # macOS + Xcode 필요

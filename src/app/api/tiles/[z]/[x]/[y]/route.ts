@@ -6,7 +6,7 @@ export const OPTIONS = preflight;
 // VWorld 배경지도 타일을 서버에서 받아 전달한다. 인증키가 앱·브라우저에 나가지 않는다.
 // GET /api/tiles/{z}/{x}/{y}
 export async function GET(req: Request, ctx: { params: Promise<{ z: string; x: string; y: string }> }) {
-  const headers = cors(req);
+  const headers = cors();
   const { z, x, y } = await ctx.params;
   const [zi, xi, yi] = [z, x, y.replace(/\.png$/, "")].map(Number);
   const ok = [zi, xi, yi].every(Number.isInteger) && zi >= 6 && zi <= 19 && xi >= 0 && yi >= 0 && xi < 2 ** zi && yi < 2 ** zi;

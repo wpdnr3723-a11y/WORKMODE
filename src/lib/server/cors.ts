@@ -1,11 +1,8 @@
-// 앱(Capacitor) WebView 출처에서 오는 요청 허용 (서버 라우트 전용)
-const APP_ORIGINS = ["https://localhost", "capacitor://localhost", "http://localhost"];
-
-export function cors(req: Request): Record<string, string> {
-  const origin = req.headers.get("origin") ?? "";
-  return APP_ORIGINS.includes(origin)
-    ? { "Access-Control-Allow-Origin": origin, "Access-Control-Allow-Methods": "GET, OPTIONS", Vary: "Origin" }
-    : {};
+// 공개 데이터 API(실거래·지도·타일)의 CORS 헤더 (서버 라우트 전용).
+// 응답이 CDN에 공개 캐시되므로 Origin마다 다른 헤더를 주면, 웹에서 먼저 캐시된 응답(헤더 없음)이
+// 앱(Capacitor WebView) 요청에 그대로 재사용되어 막힐 수 있다. 쿠키·인증 없는 공개 데이터라 '*'로 고정한다.
+export function cors(): Record<string, string> {
+  return { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, OPTIONS" };
 }
 
-export const preflight = (req: Request) => new Response(null, { status: 204, headers: cors(req) });
+export const preflight = () => new Response(null, { status: 204, headers: cors() });

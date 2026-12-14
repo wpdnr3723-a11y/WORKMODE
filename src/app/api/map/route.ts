@@ -70,7 +70,7 @@ const cached = unstable_cache(build, ["map-v1"], { revalidate: CACHE_SECONDS });
 // GET /api/map?type=rh&lawd=28237&months=3
 // 조건 값은 정해진 것만 받는다 (값을 조금씩 바꿔 캐시를 우회하며 인증키 사용량을 쓰지 못하게).
 export async function GET(req: Request) {
-  const headers = cors(req);
+  const headers = cors();
   const q = new URL(req.url).searchParams;
   const type = q.get("type");
   const code = q.get("lawd");
