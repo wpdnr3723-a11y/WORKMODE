@@ -203,6 +203,10 @@ function Calculator({ p, update, goContacts }: { p: Property; update: (x: Partia
           <Money label="압류·가압류 채권" value={i.seizures} onChange={(v) => set({ seizures: v })} hint="등기부 갑구" />
         </div>
         <label className="check">
+          <input type="checkbox" checked={i.registryChecked} onChange={(e) => set({ registryChecked: e.target.checked })} />
+          등기부등본을 떼서 근저당·압류를 확인했다 (없으면 0 그대로)
+        </label>
+        <label className="check">
           <input type="checkbox" checked={i.seniorDepositsUnknown} onChange={(e) => set({ seniorDepositsUnknown: e.target.checked })} />
           선순위 보증금이 얼마인지 모른다
         </label>
@@ -226,7 +230,7 @@ function Calculator({ p, update, goContacts }: { p: Property; update: (x: Partia
           <h2>결과: {LEVEL_LABEL[r.level]}</h2>
           {r.provisional && (
             <p className="errbox">
-              선순위 보증금을 모르는 상태예요. 아래 부채비율·순주택가액·경매 회수액은 <b>알려진 채권만 넣은 잠정 수치</b>라
+              아직 모르는 항목이 있어요 ({r.unknowns.join(", ")}). 아래 부채비율·순주택가액·경매 회수액은 <b>알려진 채권만 넣은 잠정 수치</b>라
               실제로는 더 나쁠 수 있어요.
             </p>
           )}
@@ -256,7 +260,7 @@ function Calculator({ p, update, goContacts }: { p: Property; update: (x: Partia
           {r.hug && (
             <p>
               HUG 보증 추정 한도: <b>{fmtMan(r.hug.limit)}</b> (공시가격 × {pct(RULES.hugPublicPriceMultiplier * RULES.hugLtvLimit)}) →{" "}
-              <b>{r.hug.eligible === true ? "가입 가능성 있음" : r.hug.eligible === false ? "가입 어려울 수 있음" : "판단 보류 (선순위 보증금 미확인)"}</b>
+              <b>{r.hug.eligible === true ? "가입 가능성 있음" : r.hug.eligible === false ? "가입 어려울 수 있음" : `판단 보류 (${r.unknowns.join(", ")} 미확인)`}</b>
               <br /><span className="muted small">추정치예요. 실제 가입 가능 여부는 HUG(1566-9009)에서 확인하세요.</span>
             </p>
           )}

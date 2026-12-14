@@ -8,6 +8,7 @@ export type RiskInput = {
   seniorDeposits: number; // 선순위 임차보증금 합계
   seniorDepositsUnknown: boolean; // 다가구 등에서 선순위 보증금을 모름
   seizures: number; // 압류·가압류 등 채권액
+  registryChecked: boolean; // 등기부등본을 떼서 근저당·압류를 확인했는지 (안 했으면 0은 '모름')
   myDeposit: number; // 내 보증금
   flags: {
     trust: boolean; // 신탁등기
@@ -39,8 +40,9 @@ export type RiskResult = {
   auction: AuctionRow[];
   // eligible: true 가능성 있음 / false 어려움 / null 판단 보류(모르는 선순위 금액이 있음)
   hug?: { limit: number; eligible: boolean | null };
-  // 선순위 보증금을 몰라서, 알려진 채권만 반영한 잠정 결과인지
+  // 모르는 선순위 금액이 있어 알려진 채권만 반영한 잠정 결과인지
   provisional: boolean;
+  unknowns: string[]; // 아직 모르는 항목 이름 (예: 등기부 근저당·압류, 선순위 보증금)
   signals: Signal[];
 };
 
@@ -51,6 +53,7 @@ export const emptyInput = (): RiskInput => ({
   seniorDeposits: 0,
   seniorDepositsUnknown: false,
   seizures: 0,
+  registryChecked: false,
   myDeposit: 0,
   flags: {
     trust: false,
@@ -81,7 +84,11 @@ export function assessRisk(input: RiskInput): RiskResult | null {
     return { rate, salePrice, recoverable, loss: myDeposit - recoverable };
   });
 
-  const provisional = input.seniorDepositsUnknown;
+  // 등기부를 안 봤으면 근저당·압류 0은 '없음'이 아니라 '모름'이다.
+  const unknowns: string[] = [];
+  if (!input.registryChecked) unknowns.push("등기부 근저당·압류");
+  if (input.seniorDepositsUnknown) unknowns.push("선순위 보증금");
+  const provisional = unknowns.length > 0;
 
   // HUG 판정에도 계산에 쓰는 선순위 전부(근저당 + 선순위 보증금 + 압류 채권)를 넣는다.
   // 모르는 선순위 금액이 있으면 '가능성 있음'은 보류한다 (넘는 경우는 그대로 '어려움').
@@ -115,7 +122,12 @@ export function assessRisk(input: RiskInput): RiskResult | null {
   if (!hug) add("warn", "공시가격을 넣으면 HUG 보증 가입 가능성을 추정해 드려요.");
 
   const f = input.flags;
-  if (provisional)
+  if (!input.registryChecked)
+    add(
+      "danger",
+      "등기부등본을 아직 확인하지 않았어요. 근저당·압류를 0으로 보고 계산한 결과라 실제보다 좋게 보여요. 계약 전 등기부를 떼서 금액을 넣으세요.",
+    );
+  if (input.seniorDepositsUnknown)
     add(
       "danger",
       "선순위 보증금을 몰라요. 부채비율·경매 회수액은 알려진 채권만 넣은 결과라 실제보다 좋게 보여요. 전입세대 확인서·확정일자 부여 현황으로 금액을 먼저 확인하세요.",
@@ -134,7 +146,7 @@ export function assessRisk(input: RiskInput): RiskResult | null {
       ? "warn"
       : "ok";
 
-  return { level, jeonseRatio, totalRatio, netHouseValue, isKkangtong, auction, hug, provisional, signals };
+  return { level, jeonseRatio, totalRatio, netHouseValue, isKkangtong, auction, hug, provisional, unknowns, signals };
 }
 
 export function fmtMan(man: number): string {

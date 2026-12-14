@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { assessRisk, emptyInput, fmtMan } from "./risk";
 
-const base = () => ({ ...emptyInput(), marketPrice: 30000 });
+const base = () => ({ ...emptyInput(), marketPrice: 30000, registryChecked: true });
 
 describe("assessRisk", () => {
   it("returns null without price or deposit", () => {
@@ -54,6 +54,20 @@ describe("assessRisk", () => {
     const r = assessRisk({ ...base(), myDeposit: 20000, publicPrice: 20000, seizures: 6000 })!;
     expect(r.hug!.limit).toBeCloseTo(25200);
     expect(r.hug!.eligible).toBe(false);
+  });
+});
+
+describe("registry not checked", () => {
+  it("treats zero mortgage as unknown: danger, provisional, HUG withheld", () => {
+    const r = assessRisk({ ...base(), registryChecked: false, myDeposit: 15000, publicPrice: 25000 })!;
+    expect(r.level).toBe("danger");
+    expect(r.provisional).toBe(true);
+    expect(r.unknowns).toEqual(["등기부 근저당·압류"]);
+    expect(r.hug!.eligible).toBeNull();
+  });
+
+  it("fresh input defaults to not checked", () => {
+    expect(emptyInput().registryChecked).toBe(false);
   });
 });
 
