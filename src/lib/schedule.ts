@@ -9,7 +9,15 @@ const shift = (iso: string, f: (d: Date) => void) => {
   return d.toISOString().slice(0, 10);
 };
 const addDays = (iso: string, days: number) => shift(iso, (d) => d.setUTCDate(d.getUTCDate() + days));
-const addMonths = (iso: string, months: number) => shift(iso, (d) => d.setUTCMonth(d.getUTCMonth() + months));
+// 대상 월에 같은 날짜가 없으면(예: 4/30의 2개월 전 → 2/30) 그 달 말일로 맞춘다.
+const addMonths = (iso: string, months: number) =>
+  shift(iso, (d) => {
+    const day = d.getUTCDate();
+    d.setUTCDate(1);
+    d.setUTCMonth(d.getUTCMonth() + months);
+    const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+    d.setUTCDate(Math.min(day, last));
+  });
 
 export function buildReminders(dates: Dates, name: string): Reminder[] {
   const r: Reminder[] = [];

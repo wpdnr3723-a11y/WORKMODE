@@ -1,5 +1,6 @@
 // 국토교통부 실거래가 API 응답 파싱과 시세 요약. 서버·클라이언트 공용(순수 함수).
 import type { HouseType } from "@/config/regions";
+import { RULES } from "@/config/rules";
 
 export type Deal = {
   kind: "sale" | "jeonse";
@@ -122,7 +123,7 @@ export function summarize(deals: Deal[], now = new Date()): MarketSummary {
   const jeonse = deals.filter((d) => d.kind === "jeonse");
   const saleMedian = median(sales.map((d) => d.amount));
   const jeonseMedian = median(jeonse.map((d) => d.amount));
-  const recent = now.getFullYear() - 3;
+  const recent = now.getFullYear() - RULES.newBuildYears;
   const newBuild = sales.filter((d) => d.buildYear && d.buildYear >= recent).length;
   return {
     saleCount: sales.length,
@@ -132,7 +133,7 @@ export function summarize(deals: Deal[], now = new Date()): MarketSummary {
     salePerM2Median: median(sales.filter((d) => d.area > 0).map((d) => d.amount / d.area)),
     marketJeonseRatio: saleMedian && jeonseMedian ? jeonseMedian / saleMedian : null,
     newBuildShare: sales.length ? newBuild / sales.length : 0,
-    reliability: sales.length >= 5 ? "high" : sales.length >= 1 ? "low" : "none",
+    reliability: sales.length >= RULES.marketMinSales ? "high" : sales.length >= 1 ? "low" : "none",
   };
 }
 

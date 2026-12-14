@@ -1,4 +1,4 @@
-import { RULES } from "@/config/rules";
+import { RULES, pct } from "@/config/rules";
 
 // 금액 단위: 만원
 export type RiskInput = {
@@ -59,7 +59,6 @@ export const emptyInput = (): RiskInput => ({
   },
 });
 
-const pct = (n: number) => `${Math.round(n * 100)}%`;
 
 export function assessRisk(input: RiskInput): RiskResult | null {
   const { marketPrice, myDeposit } = input;
@@ -90,11 +89,11 @@ export function assessRisk(input: RiskInput): RiskResult | null {
 
   if (isKkangtong) add("danger", "깡통전세: 선순위 채권과 내 보증금을 합치면 집값보다 많아요.");
   if (totalRatio > RULES.totalRatioDanger)
-    add("danger", `선순위 포함 부채비율이 ${pct(totalRatio)}로 80%를 넘어요.`);
+    add("danger", `선순위 포함 부채비율이 ${pct(totalRatio)}로 ${pct(RULES.totalRatioDanger)}를 넘어요.`);
   else if (totalRatio > RULES.totalRatioWarn)
-    add("warn", `선순위 포함 부채비율이 ${pct(totalRatio)}로 70~80% 구간이에요. 경매 시 손실 가능성이 있어요.`);
+    add("warn", `선순위 포함 부채비율이 ${pct(totalRatio)}로 ${pct(RULES.totalRatioWarn)}~${pct(RULES.totalRatioDanger)} 구간이에요. 경매 시 손실 가능성이 있어요.`);
   if (jeonseRatio > RULES.jeonseRatioDanger)
-    add("danger", `전세가율이 ${pct(jeonseRatio)}로 80%를 넘어요.`);
+    add("danger", `전세가율이 ${pct(jeonseRatio)}로 ${pct(RULES.jeonseRatioDanger)}를 넘어요.`);
 
   const worst = auction[auction.length - 1];
   if (worst.loss > 0)

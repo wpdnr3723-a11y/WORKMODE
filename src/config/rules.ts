@@ -11,4 +11,11 @@ export const RULES = {
   // HUG 전세보증 추정: 주택가격 = 공시가격 × 140%, (선순위 + 보증금) ≤ 주택가격 × 90%
   hugPublicPriceMultiplier: 1.4,
   hugLtvLimit: 0.9,
+  // 실거래가 신뢰도: 매매 거래가 이보다 적으면 '낮음'
+  marketMinSales: 5,
+  // 최근 N년 내 준공 거래 비율이 이 값 이상이면 신축 경고
+  newBuildYears: 3,
+  newBuildShareWarn: 0.5,
 } as const;
+
+export const pct = (n: number) => `${Math.round(n * 100)}%`;

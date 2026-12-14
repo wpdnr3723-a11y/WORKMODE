@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { CONTACTS, CONTACTS_CHECKED_AT, LINKS } from "@/config/contacts";
-import { RULES } from "@/config/rules";
+import { RULES, pct } from "@/config/rules";
 import { CLAUSES, STAGES } from "@/data/checklist";
 import { assessRisk, fmtMan, type Level, type RiskInput } from "@/lib/risk";
 import { buildReminders, toIcs } from "@/lib/schedule";
@@ -74,7 +74,7 @@ export default function App() {
         ))}
       </nav>
 
-      {tab === "계산" && <Calculator p={current} update={update} goContacts={() => setTab("상담")} />}
+      {tab === "계산" && <Calculator key={current.id} p={current} update={update} goContacts={() => setTab("상담")} />}
       {tab === "체크리스트" && <Checklist p={current} update={update} />}
       {tab === "특약" && <Clauses />}
       {tab === "일정" && <Schedule p={current} update={update} />}
@@ -181,8 +181,8 @@ function Calculator({ p, update, goContacts }: { p: Property; update: (x: Partia
         <section className={`card result ${r.level}`}>
           <h2>결과: {LEVEL_LABEL[r.level]}</h2>
           <div className="stats">
-            <Stat label="전세가율" value={`${Math.round(r.jeonseRatio * 100)}%`} sub="내 보증금 ÷ 시세 (80% 초과 위험)" />
-            <Stat label="선순위 포함 부채비율" value={`${Math.round(r.totalRatio * 100)}%`} sub="70% 이하 권장" />
+            <Stat label="전세가율" value={`${Math.round(r.jeonseRatio * 100)}%`} sub={`내 보증금 ÷ 시세 (${pct(RULES.jeonseRatioDanger)} 초과 위험)`} />
+            <Stat label="선순위 포함 부채비율" value={`${Math.round(r.totalRatio * 100)}%`} sub={`${pct(RULES.totalRatioWarn)} 이하 권장`} />
             <Stat label="순주택가액" value={fmtMan(r.netHouseValue)} sub="시세 − 선순위 채권" />
             <Stat label="깡통전세" value={r.isKkangtong ? "해당" : "아님"} sub="선순위 + 보증금 > 시세" />
           </div>
@@ -205,7 +205,7 @@ function Calculator({ p, update, goContacts }: { p: Property; update: (x: Partia
 
           {r.hug && (
             <p>
-              HUG 보증 추정 한도: <b>{fmtMan(r.hug.limit)}</b> (공시가격 × 126%) →{" "}
+              HUG 보증 추정 한도: <b>{fmtMan(r.hug.limit)}</b> (공시가격 × {pct(RULES.hugPublicPriceMultiplier * RULES.hugLtvLimit)}) →{" "}
               <b>{r.hug.eligible ? "가입 가능성 있음" : "가입 어려울 수 있음"}</b>
               <br /><span className="muted small">추정치예요. 실제 가입 가능 여부는 HUG(1566-9009)에서 확인하세요.</span>
             </p>
