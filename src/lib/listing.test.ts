@@ -58,7 +58,7 @@ describe("listing → calculator", () => {
   });
 
   it("only queries market data for supported types with a known gu", () => {
-    expect(marketQueryFor({ guCode: "28237", dong: "십정동", area: 49.5, house: "rh" })).toMatchObject({ type: "rh", lawd: "28237", dong: "십정동", area: 49.5 });
+    expect(marketQueryFor({ guCode: "28237", dong: "십정동", area: 49.5, areaExclusive: true, house: "rh" })).toMatchObject({ type: "rh", lawd: "28237", dong: "십정동", area: 49.5 });
     expect(marketQueryFor({ guCode: "28237", house: "officetel" })).toBeNull();
     expect(marketQueryFor({ house: "apt" })).toBeNull();
   });
@@ -71,6 +71,20 @@ describe("listing → calculator", () => {
     // 평은 공급면적일 수 있다.
     expect(marketQueryFor({ guCode: "28237", dong: "십정동", area: 82.6, areaFromPyeong: true, house: "rh" })).toBeNull();
     expect(marketSkipReason({ guCode: "28237", house: "rh" })).toContain("동");
+    // 전용인지 모르는 ㎡도 쓰지 않는다.
+    expect(marketQueryFor({ guCode: "28237", dong: "십정동", area: 84, house: "apt" })).toBeNull();
+    expect(marketQueryFor({ guCode: "28237", dong: "십정동", area: 84, areaExclusive: false, house: "apt" })).toBeNull();
+  });
+
+  it("only treats explicitly exclusive areas as exclusive", () => {
+    expect(parseListing("부평구 십정동 아파트 전세 1억 8천 공급면적 84㎡").area).toBeUndefined();
+    expect(parseListing("부평구 십정동 아파트 전세 1억 8천 계약면적: 84㎡ 전용 59㎡")).toMatchObject({ area: 59, areaExclusive: true });
+    expect(parseListing("빌라 전세 1억 49.5㎡")).toMatchObject({ area: 49.5, areaExclusive: false });
+    expect(parseListing("아파트 84/59㎡")).toMatchObject({ area: 59, areaExclusive: true });
+    expect(parseListing("아파트 59/84㎡")).toMatchObject({ area: 59, areaExclusive: true });
+    expect(parseListing("빌라 공급 25평").area).toBeUndefined();
+    const d = parseListing("인천 부평구 십정동 아파트 전세 1억 8천 84㎡");
+    expect(marketQueryFor(d)).toBeNull();
   });
 
   it("marks thin sale data as uncertain", () => {

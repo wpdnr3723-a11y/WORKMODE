@@ -107,8 +107,14 @@ function ListingImport({ onAdd, shared, clearShared }: { onAdd: AddListing; shar
               </label>
             )}
             <label>전용면적 (㎡){form.areaFromPyeong ? " · 평에서 환산" : ""}
-              <input inputMode="decimal" value={form.area ?? ""} onChange={(e) => set({ area: num(e.target.value), areaFromPyeong: false })} />
+              <input inputMode="decimal" value={form.area ?? ""} onChange={(e) => set({ area: num(e.target.value), areaFromPyeong: false, areaExclusive: false })} />
             </label>
+            {!!form.area && (
+              <label className="check">
+                <input type="checkbox" checked={!!form.areaExclusive} onChange={(e) => set({ areaExclusive: e.target.checked, areaFromPyeong: e.target.checked ? false : form.areaFromPyeong })} />
+                전용면적이 맞아요 (공급·계약면적이 아님). 확인해야 실거래 시세를 자동으로 찾아요.
+              </label>
+            )}
             <label>구·군
               <select value={form.guCode ?? ""} onChange={(e) => { const g = INCHEON_GU.find((x) => x.code === e.target.value); set({ guCode: g?.code, gu: g?.name }); }}>
                 <option value="">모름</option>

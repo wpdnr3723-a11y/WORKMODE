@@ -16,6 +16,7 @@ export type ListingDraft = {
   monthlyRent?: number; // 만원
   area?: number; // 전용 ㎡
   areaFromPyeong?: boolean; // 평으로 적힌 값을 ㎡로 바꿨는지
+  areaExclusive?: boolean; // 문구에 '전용'으로 적혀 있었거나 사용자가 전용면적으로 확인했는지
   gu?: string;
   guCode?: string;
   dong?: string;
@@ -117,18 +118,19 @@ function detectPrice(text: string): Pick<ListingDraft, "kind" | "deposit" | "mon
   return { kind: pick.kind, deposit: parseMan(m[1]) };
 }
 
-function detectArea(text: string): Pick<ListingDraft, "area" | "areaFromPyeong"> {
+function detectArea(text: string): Pick<ListingDraft, "area" | "areaFromPyeong" | "areaExclusive"> {
   const num = (s: string) => Math.round(Number(s) * 100) / 100;
   const unit = "(?:㎡|m²|m2|제곱미터)";
   const excl = text.match(new RegExp(`전용(?:면적)?\\s*:?\\s*(\\d+(?:\\.\\d+)?)\\s*${unit}`));
-  if (excl) return { area: num(excl[1]) };
-  // '84/59㎡' 처럼 공급/전용을 함께 적으면 뒤쪽이 전용
+  if (excl) return { area: num(excl[1]), areaExclusive: true };
+  // '84/59㎡' 처럼 공급/전용을 함께 적으면 작은 쪽이 전용 (순서가 바뀌어도 큰 값을 전용으로 쓰지 않도록)
   const pair = text.match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*\\/\\s*(\\d+(?:\\.\\d+)?)\\s*${unit}`));
-  if (pair) return { area: num(pair[2]) };
-  const one = text.match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*${unit}`));
-  if (one) return { area: num(one[1]) };
-  const py = text.match(/(\d+(?:\.\d+)?)\s*평/);
-  if (py) return { area: num(String(Number(py[1]) * PYEONG)), areaFromPyeong: true };
+  if (pair) return { area: num(String(Math.min(Number(pair[1]), Number(pair[2])))), areaExclusive: true };
+  // 그 밖의 ㎡ 값은 전용인지 알 수 없다. '공급·계약면적'으로 적힌 값은 아예 읽지 않는다.
+  const one = text.match(new RegExp(`(?<!(?:공급|계약)(?:면적)?\\s*:?\\s*)(?<![\\d.])(\\d+(?:\\.\\d+)?)\\s*${unit}`));
+  if (one) return { area: num(one[1]), areaExclusive: false };
+  const py = text.match(/(?<!(?:공급|계약)(?:면적)?\s*:?\s*)(?<![\d.])(\d+(?:\.\d+)?)\s*평/);
+  if (py) return { area: num(String(Number(py[1]) * PYEONG)), areaFromPyeong: true, areaExclusive: false };
   return {};
 }
 
@@ -204,22 +206,23 @@ export function inputFromListing(d: Pick<ListingDraft, "kind" | "deposit">): Ris
  * 실거래 시세를 자동으로 추정할 수 있으면 조회 조건을 돌려준다.
  * 구·동·전용면적을 모두 알아야 한다. 동이나 면적이 빠지면 구 전체·모든 평형이 섞인 중앙값이 되어
  * 작은 집의 시세를 부풀리고 위험을 낮게 보이게 하므로 조회하지 않는다.
- * 평으로 적힌 면적은 공급면적일 수 있어 (전용보다 큼) 자동 추정에 쓰지 않는다. 오피스텔도 조회하지 않는다.
+ * 전용면적으로 확인된 값만 쓴다. 평이나 '전용' 표시 없는 ㎡는 공급면적일 수 있어 (전용보다 큼) 자동 추정에 쓰지 않는다. 오피스텔도 조회하지 않는다.
  */
-export function marketQueryFor(d: Pick<ListingDraft, "guCode" | "dong" | "area" | "areaFromPyeong" | "house">) {
+export function marketQueryFor(d: Pick<ListingDraft, "guCode" | "dong" | "area" | "areaFromPyeong" | "areaExclusive" | "house">) {
   if (!d.guCode || (d.house !== "apt" && d.house !== "rh")) return null;
-  if (!d.dong || !d.area || d.area <= 0 || d.areaFromPyeong) return null;
+  if (!d.dong || !d.area || d.area <= 0 || !d.areaExclusive) return null;
   return { type: d.house, lawd: d.guCode, dong: d.dong, area: d.area, name: "", months: 6 };
 }
 
 /** 자동 추정을 하지 않는 이유 (화면 안내용) */
-export function marketSkipReason(d: Pick<ListingDraft, "guCode" | "dong" | "area" | "areaFromPyeong" | "house">): string {
+export function marketSkipReason(d: Pick<ListingDraft, "guCode" | "dong" | "area" | "areaFromPyeong" | "areaExclusive" | "house">): string {
   if (d.house === "officetel") return "오피스텔은 실거래 자동 추정을 하지 않아요";
   if (d.house !== "apt" && d.house !== "rh") return "주택 유형을 몰라 자동 추정을 하지 않았어요";
   if (!d.guCode) return "구·군을 몰라 자동 추정을 하지 않았어요";
   if (!d.dong) return "동을 몰라 자동 추정을 하지 않았어요";
   if (!d.area || d.area <= 0) return "전용면적을 몰라 자동 추정을 하지 않았어요";
   if (d.areaFromPyeong) return "평으로 적힌 면적은 공급면적일 수 있어 자동 추정을 하지 않았어요";
+  if (!d.areaExclusive) return "면적이 전용면적인지 확인되지 않아 자동 추정을 하지 않았어요";
   return "";
 }
 
