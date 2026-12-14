@@ -1,0 +1,52 @@
+import { describe, expect, it } from "vitest";
+import { assessRisk, emptyInput, fmtMan } from "./risk";
+
+const base = () => ({ ...emptyInput(), marketPrice: 30000 });
+
+describe("assessRisk", () => {
+  it("returns null without price or deposit", () => {
+    expect(assessRisk(emptyInput())).toBeNull();
+  });
+
+  it("low debt is ok when public price given", () => {
+    const r = assessRisk({ ...base(), myDeposit: 15000, publicPrice: 25000 })!;
+    expect(r.totalRatio).toBeCloseTo(0.5);
+    expect(r.level).toBe("ok");
+    expect(r.auction.every((a) => a.loss === 0)).toBe(true);
+    expect(r.hug?.eligible).toBe(true);
+  });
+
+  it("detects kkangtong", () => {
+    const r = assessRisk({ ...base(), seniorMortgage: 12000, myDeposit: 20000 })!;
+    expect(r.isKkangtong).toBe(true);
+    expect(r.netHouseValue).toBe(18000);
+    expect(r.level).toBe("danger");
+  });
+
+  it("70-80% is a warning with auction loss", () => {
+    const r = assessRisk({ ...base(), seniorMortgage: 6000, myDeposit: 16500, publicPrice: 25000 })!;
+    expect(r.totalRatio).toBeCloseTo(0.75);
+    expect(r.level).toBe("warn");
+    // 70% 낙찰: 21000 - 6000 = 15000 회수, 1500 손실
+    expect(r.auction[2].loss).toBe(1500);
+  });
+
+  it("HUG limit uses public price x 1.26", () => {
+    const r = assessRisk({ ...base(), myDeposit: 20000, publicPrice: 15000 })!;
+    expect(r.hug!.limit).toBeCloseTo(18900);
+    expect(r.hug!.eligible).toBe(false);
+  });
+
+  it("unknown senior deposits is danger", () => {
+    const r = assessRisk({ ...base(), myDeposit: 10000, publicPrice: 25000, seniorDepositsUnknown: true })!;
+    expect(r.level).toBe("danger");
+  });
+});
+
+describe("fmtMan", () => {
+  it("formats", () => {
+    expect(fmtMan(25000)).toBe("2억 5,000만원");
+    expect(fmtMan(20000)).toBe("2억원");
+    expect(fmtMan(3500)).toBe("3,500만원");
+  });
+});
