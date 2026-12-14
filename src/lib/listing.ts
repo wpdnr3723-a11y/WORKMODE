@@ -87,13 +87,14 @@ function detectPrice(text: string): Pick<ListingDraft, "kind" | "deposit" | "mon
   // 월세: '월세 1000/50', '보증금 1,000 / 월 50', '1000/50 월세'
   const wolse =
     text.match(new RegExp(`월세\\s*${MONEY}\\s*\\/\\s*(\\d[\\d,]*)`)) ??
-    text.match(new RegExp(`보증금\\s*${MONEY}\\s*\\/?\\s*(?:월세?|월\\s*임대료)?\\s*(\\d[\\d,]*)\\s*만?`)) ??
+    // 보증금 뒤에 '/'나 '월(세)' 표기가 있어야 월세로 읽는다 ('보증금 1억 8천만원'을 1억/8로 쪼개지 않도록).
+    text.match(new RegExp(`보증금\\s*${MONEY}\\s*(?:\\/\\s*(?:월\\s*임대료|월세?)?|,?\\s*(?:월\\s*임대료|월세?))\\s*(\\d[\\d,]*)\\s*만?`)) ??
     (/월세/.test(text) ? text.match(new RegExp(`${MONEY}\\s*\\/\\s*(\\d[\\d,]*)`)) : null);
   const first = (re: RegExp) => {
     const m = text.match(re);
     return m ? { at: m.index ?? 0, m } : null;
   };
-  const jeonse = first(new RegExp(`전세\\s*${MONEY}`));
+  const jeonse = first(new RegExp(`전세\\s*(?:보증금\\s*)?${MONEY}`));
   const sale = first(new RegExp(`매매\\s*${MONEY}`));
   const wolseAt = wolse ? (wolse.index ?? 0) : Infinity;
   // 문구에 먼저 나오는 거래 종류를 쓴다.
@@ -104,7 +105,9 @@ function detectPrice(text: string): Pick<ListingDraft, "kind" | "deposit" | "mon
   ].filter((x): x is { at: number; kind: DealKind } => !!x);
   if (!cands.length) {
     const kind = /월세/.test(text) ? "wolse" : /전세/.test(text) ? "jeonse" : /매매/.test(text) ? "sale" : undefined;
-    return { kind };
+    // '보증금 1억 8천만원 … 전세'처럼 금액이 거래 종류보다 먼저 나오면 보증금 전체를 그대로 읽는다.
+    const dep = kind === "jeonse" ? text.match(new RegExp(`보증금\\s*${MONEY}`)) : null;
+    return { kind, deposit: dep ? parseMan(dep[1]) : undefined };
   }
   const pick = cands.sort((a, b) => a.at - b.at)[0];
   if (pick.kind === "wolse" && wolse) {
@@ -197,14 +200,36 @@ export function inputFromListing(d: Pick<ListingDraft, "kind" | "deposit">): Ris
   return { ...base, myDeposit: d.deposit ?? 0 };
 }
 
-/** 실거래 시세를 찾을 수 있는 조건이면 조회 조건을 돌려준다 (오피스텔·구 모름은 조회하지 않음). */
-export function marketQueryFor(d: Pick<ListingDraft, "guCode" | "dong" | "area" | "house">) {
+/**
+ * 실거래 시세를 자동으로 추정할 수 있으면 조회 조건을 돌려준다.
+ * 구·동·전용면적을 모두 알아야 한다. 동이나 면적이 빠지면 구 전체·모든 평형이 섞인 중앙값이 되어
+ * 작은 집의 시세를 부풀리고 위험을 낮게 보이게 하므로 조회하지 않는다.
+ * 평으로 적힌 면적은 공급면적일 수 있어 (전용보다 큼) 자동 추정에 쓰지 않는다. 오피스텔도 조회하지 않는다.
+ */
+export function marketQueryFor(d: Pick<ListingDraft, "guCode" | "dong" | "area" | "areaFromPyeong" | "house">) {
   if (!d.guCode || (d.house !== "apt" && d.house !== "rh")) return null;
-  return { type: d.house, lawd: d.guCode, dong: d.dong ?? "", area: d.area, name: "", months: 6 };
+  if (!d.dong || !d.area || d.area <= 0 || d.areaFromPyeong) return null;
+  return { type: d.house, lawd: d.guCode, dong: d.dong, area: d.area, name: "", months: 6 };
+}
+
+/** 자동 추정을 하지 않는 이유 (화면 안내용) */
+export function marketSkipReason(d: Pick<ListingDraft, "guCode" | "dong" | "area" | "areaFromPyeong" | "house">): string {
+  if (d.house === "officetel") return "오피스텔은 실거래 자동 추정을 하지 않아요";
+  if (d.house !== "apt" && d.house !== "rh") return "주택 유형을 몰라 자동 추정을 하지 않았어요";
+  if (!d.guCode) return "구·군을 몰라 자동 추정을 하지 않았어요";
+  if (!d.dong) return "동을 몰라 자동 추정을 하지 않았어요";
+  if (!d.area || d.area <= 0) return "전용면적을 몰라 자동 추정을 하지 않았어요";
+  if (d.areaFromPyeong) return "평으로 적힌 면적은 공급면적일 수 있어 자동 추정을 하지 않았어요";
+  return "";
 }
 
 /** 조회한 매매 중앙값을 시세로 쓸지와, 근거가 약한지 */
-export function priceFromSummary(s: MarketSummary): { price: number; uncertain: boolean; count: number } | null {
+export function priceFromSummary(
+  s: MarketSummary,
+): { price: number; uncertain: boolean; count: number; fewSales: boolean; newBuild: boolean } | null {
   if (!s.saleMedian || s.saleCount === 0) return null;
-  return { price: s.saleMedian, uncertain: s.saleCount < RULES.marketMinSales, count: s.saleCount };
+  const fewSales = s.saleCount < RULES.marketMinSales;
+  // 조회 화면(MarketLookup)과 같은 기준: 신축 비중이 높으면 분양가가 부풀려졌을 수 있어 근거 약함
+  const newBuild = s.newBuildShare >= RULES.newBuildShareWarn;
+  return { price: s.saleMedian, uncertain: fewSales || newBuild, count: s.saleCount, fewSales, newBuild };
 }

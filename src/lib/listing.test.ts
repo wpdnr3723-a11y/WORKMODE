@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inputFromListing, marketQueryFor, parseListing, parseMan, priceFromSummary } from "./listing";
+import { inputFromListing, marketQueryFor, marketSkipReason, parseListing, parseMan, priceFromSummary } from "./listing";
 
 describe("parseMan", () => {
   it("reads Korean money", () => {
@@ -63,9 +63,38 @@ describe("listing → calculator", () => {
     expect(marketQueryFor({ house: "apt" })).toBeNull();
   });
 
+  it("does not auto-estimate the price without dong and exclusive area", () => {
+    // 동이나 면적이 빠지면 구 전체·모든 평형 중앙값이 되어 시세를 부풀릴 수 있다.
+    expect(marketQueryFor({ guCode: "28237", area: 49.5, house: "rh" })).toBeNull();
+    expect(marketQueryFor({ guCode: "28237", dong: "십정동", house: "rh" })).toBeNull();
+    expect(marketQueryFor({ guCode: "28237", dong: "십정동", area: 0, house: "rh" })).toBeNull();
+    // 평은 공급면적일 수 있다.
+    expect(marketQueryFor({ guCode: "28237", dong: "십정동", area: 82.6, areaFromPyeong: true, house: "rh" })).toBeNull();
+    expect(marketSkipReason({ guCode: "28237", house: "rh" })).toContain("동");
+  });
+
   it("marks thin sale data as uncertain", () => {
     const s = { saleCount: 2, jeonseCount: 3, saleMedian: 21000, jeonseMedian: 17000, salePerM2Median: 400, marketJeonseRatio: 0.8, newBuildShare: 0, reliability: "low" as const };
-    expect(priceFromSummary(s)).toEqual({ price: 21000, uncertain: true, count: 2 });
+    expect(priceFromSummary(s)).toMatchObject({ price: 21000, uncertain: true, count: 2, fewSales: true });
+    expect(priceFromSummary({ ...s, saleCount: 8 })).toMatchObject({ uncertain: false });
     expect(priceFromSummary({ ...s, saleCount: 0, saleMedian: null })).toBeNull();
+  });
+
+  it("keeps the new-build warning even with enough sales", () => {
+    const s = { saleCount: 8, jeonseCount: 3, saleMedian: 30000, jeonseMedian: 17000, salePerM2Median: 500, marketJeonseRatio: 0.6, newBuildShare: 0.75, reliability: "high" as const };
+    expect(priceFromSummary(s)).toMatchObject({ uncertain: true, newBuild: true, fewSales: false });
+  });
+
+  it("does not split a jeonse deposit into deposit and rent", () => {
+    const a = parseListing("전세 보증금 1억 8천만원 인천 부평구 십정동 빌라");
+    expect([a.kind, a.deposit, a.monthlyRent]).toEqual(["jeonse", 18000, undefined]);
+    const b = parseListing("전세 보증금 18000만원 빌라");
+    expect([b.kind, b.deposit, b.monthlyRent]).toEqual(["jeonse", 18000, undefined]);
+    const c = parseListing("보증금 1억 8천만원 전세 빌라");
+    expect([c.kind, c.deposit, c.monthlyRent]).toEqual(["jeonse", 18000, undefined]);
+    // 월세 표기는 여전히 읽는다
+    expect(parseListing("월세 보증금 1000 월 55 빌라")).toMatchObject({ kind: "wolse", deposit: 1000, monthlyRent: 55 });
+    expect(parseListing("보증금 1,000/55 원룸 월세")).toMatchObject({ kind: "wolse", deposit: 1000, monthlyRent: 55 });
+    expect(parseListing("보증금 500 / 월세 40 원룸")).toMatchObject({ kind: "wolse", deposit: 500, monthlyRent: 40 });
   });
 });

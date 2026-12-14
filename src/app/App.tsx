@@ -12,7 +12,7 @@ import CompareTab, { type AddListing } from "./Listings";
 import { cancelNotifications, isNative, onSharedText, saveFile, scheduleNotifications } from "@/lib/native";
 import { exportJson, newProperty, normalize, useProperties, type Property } from "@/lib/store";
 import { inputFromDeal } from "@/lib/mapData";
-import { inputFromListing, marketQueryFor, priceFromSummary, SOURCE_NAME } from "@/lib/listing";
+import { inputFromListing, marketQueryFor, marketSkipReason, priceFromSummary, SOURCE_NAME } from "@/lib/listing";
 import { fetchMarketSummary } from "@/lib/marketClient";
 
 const TABS = ["계산", "지도", "체크리스트", "특약", "일정", "비교", "상담"] as const;
@@ -97,12 +97,17 @@ export default function App() {
     setList((l) => (reuse ? l.map((p) => (p.id === id ? { ...fresh, id } : p)) : [...l, { ...fresh, id }]));
     setCurrentId(id);
 
-    if (!q || d.kind === "sale") return `후보로 담았어요: '${fresh.name}'.${q ? "" : " 시세는 계산 탭에서 직접 넣어 주세요."}`;
-    const where = `${d.gu} ${q.dong || "전체"} ${typeWord}${q.area ? ` 전용 ${q.area}㎡±10%` : ""}`;
+    if (d.kind === "sale") return `후보로 담았어요: '${fresh.name}'.`;
+    if (!q) {
+      const note = `${marketSkipReason(d)}. 시세는 계산 탭에서 직접 넣어 주세요.`;
+      setList((l) => l.map((p) => (p.id === id && p.listing ? { ...p, listing: { ...p.listing, priceNote: note } } : p)));
+      return `후보로 담았어요: '${fresh.name}'. ${note}`;
+    }
+    const where = `${d.gu} ${q.dong} ${typeWord} 전용 ${q.area}㎡±10%`;
     try {
       const pr = priceFromSummary(await fetchMarketSummary(q));
       const note = pr
-        ? `시세 추정: ${where} 최근 ${q.months}개월 매매 ${pr.count}건 중앙값${pr.uncertain ? " (거래가 적어 근거 약함)" : ""}`
+        ? `시세 추정: ${where} 최근 ${q.months}개월 매매 ${pr.count}건 중앙값${pr.fewSales ? " (거래가 적어 근거 약함)" : ""}${pr.newBuild ? ` (거래 대부분이 최근 ${RULES.newBuildYears}년 내 신축: 분양가가 부풀려졌을 수 있어 근거 약함)` : ""}`
         : `시세 추정 실패: ${where} 최근 ${q.months}개월 매매 거래가 없어요. 시세를 직접 넣어 주세요.`;
       setList((l) =>
         l.map((p) =>
