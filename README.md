@@ -46,6 +46,23 @@
    ```
 키는 서버에서만 쓰입니다. 배경지도 타일(`/api/tiles/...`)과 주소→좌표 변환(`/api/map`)을 서버가 대신 받아 전달합니다.
 
+## 서버 배포 (Vercel)
+실거래가 조회와 지도는 서버가 인증키로 공공 API를 대신 불러야 동작합니다. 앱(APK)은 이 서버 주소를 부릅니다.
+
+1. [Vercel](https://vercel.com)에 GitHub 계정으로 가입 → **Add New → Project** → 이 저장소 선택
+2. **Environment Variables**에 `.env.example`의 세 값을 넣기 (`DATA_GO_KR_SERVICE_KEY`, `VWORLD_API_KEY`, `VWORLD_DOMAIN`)
+3. **Deploy** → 배포 주소(예: `https://jeonse-xxxx.vercel.app`) 확인
+4. VWorld 인증키의 서비스 URL에 이 배포 주소를 등록하고, `VWORLD_DOMAIN`을 같은 주소로 맞춘 뒤 다시 배포
+5. 확인: `배포주소/api/map?type=rh&lawd=28237&months=1` 이 JSON을 돌려주면 성공
+6. 앱 빌드: `NEXT_PUBLIC_API_BASE=배포주소 npm run build:mobile && npx cap sync android`
+
+Vercel은 기본으로 `main` 브랜치를 배포합니다.
+
+### 인증키 사용량 보호
+- `/api/map`은 조건 값을 정해진 것만 받고(유형 rh·apt, 인천 구·군 코드, 기간 1·3·6개월) 결과를 12시간 캐시합니다. 좌표 검색이 일시 오류로 실패한 결과는 캐시하지 않습니다.
+- `/api/market`의 공공데이터 호출과 지도 타일도 캐시됩니다.
+- 오류 문구에서 인증키 값은 가려서 돌려줍니다.
+
 ## 실행
 ```bash
 npm install

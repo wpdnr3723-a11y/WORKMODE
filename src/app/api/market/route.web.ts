@@ -3,8 +3,10 @@ import { INCHEON_GU, type HouseType } from "@/config/regions";
 import { filterDeals, summarize } from "@/lib/market";
 import { cors, preflight } from "@/lib/server/cors";
 import { fetchDeals, MissingKeyError } from "@/lib/server/rtms";
+import { safeMessage } from "@/lib/server/safe";
 
 export const OPTIONS = preflight;
+export const maxDuration = 60;
 
 // GET /api/market?type=rh&lawd=28237&months=6&dong=십정동&area=59
 export async function GET(req: Request) {
@@ -27,7 +29,7 @@ export async function GET(req: Request) {
   } catch (e) {
     if (e instanceof MissingKeyError) return NextResponse.json({ error: e.message }, { status: 503, headers });
     return NextResponse.json(
-      { error: `실거래가 조회에 실패했어요. (${e instanceof Error ? e.message : "unknown"})` },
+      { error: `실거래가 조회에 실패했어요. (${safeMessage(e)})` },
       { status: 502, headers },
     );
   }
