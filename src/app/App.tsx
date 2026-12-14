@@ -105,9 +105,10 @@ export default function App() {
     }
     const where = `${d.gu} ${q.dong} ${typeWord} 전용 ${q.area}㎡±10%`;
     try {
-      const pr = priceFromSummary(await fetchMarketSummary(q));
+      const { summary, incomplete } = await fetchMarketSummary(q);
+      const pr = priceFromSummary(summary, incomplete);
       const note = pr
-        ? `시세 추정: ${where} 최근 ${q.months}개월 매매 ${pr.count}건 중앙값${pr.fewSales ? " (거래가 적어 근거 약함)" : ""}${pr.newBuild ? ` (거래 대부분이 최근 ${RULES.newBuildYears}년 내 신축: 분양가가 부풀려졌을 수 있어 근거 약함)` : ""}`
+        ? `시세 추정: ${where} 최근 ${q.months}개월 매매 ${pr.count}건 중앙값${pr.fewSales ? " (거래가 적어 근거 약함)" : ""}${pr.newBuild ? ` (거래 대부분이 최근 ${RULES.newBuildYears}년 내 신축: 분양가가 부풀려졌을 수 있어 근거 약함)` : ""}${pr.incomplete ? " (거래가 너무 많아 일부만 가져와 근거 약함)" : ""}`
         : `시세 추정 실패: ${where} 최근 ${q.months}개월 매매 거래가 없어요. 시세를 직접 넣어 주세요.`;
       setList((l) =>
         l.map((p) =>

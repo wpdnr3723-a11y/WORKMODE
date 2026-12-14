@@ -126,6 +126,12 @@ describe("listing → calculator", () => {
     expect(priceFromSummary(s)).toMatchObject({ uncertain: true, newBuild: true, fewSales: false });
   });
 
+  it("marks a partially fetched sample as uncertain", () => {
+    const s = { saleCount: 8, jeonseCount: 3, saleMedian: 30000, jeonseMedian: 17000, salePerM2Median: 500, marketJeonseRatio: 0.6, newBuildShare: 0, reliability: "high" as const };
+    expect(priceFromSummary(s)).toMatchObject({ uncertain: false });
+    expect(priceFromSummary(s, true)).toMatchObject({ uncertain: true, incomplete: true });
+  });
+
   it("does not split a jeonse deposit into deposit and rent", () => {
     const a = parseListing("전세 보증금 1억 8천만원 인천 부평구 십정동 빌라");
     expect([a.kind, a.deposit, a.monthlyRent]).toEqual(["jeonse", 18000, undefined]);

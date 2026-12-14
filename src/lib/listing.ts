@@ -269,10 +269,12 @@ export function marketSkipReason(d: Pick<ListingDraft, "guCode" | "dong" | "area
 /** 조회한 매매 중앙값을 시세로 쓸지와, 근거가 약한지 */
 export function priceFromSummary(
   s: MarketSummary,
-): { price: number; uncertain: boolean; count: number; fewSales: boolean; newBuild: boolean } | null {
+  incomplete = false,
+): { price: number; uncertain: boolean; count: number; fewSales: boolean; newBuild: boolean; incomplete: boolean } | null {
   if (!s.saleMedian || s.saleCount === 0) return null;
   const fewSales = s.saleCount < RULES.marketMinSales;
   // 조회 화면(MarketLookup)과 같은 기준: 신축 비중이 높으면 분양가가 부풀려졌을 수 있어 근거 약함
   const newBuild = s.newBuildShare >= RULES.newBuildShareWarn;
-  return { price: s.saleMedian, uncertain: fewSales || newBuild, count: s.saleCount, fewSales, newBuild };
+  // 거래가 많아 일부만 가져왔으면 빠진 거래 때문에 중앙값이 달라질 수 있다
+  return { price: s.saleMedian, uncertain: fewSales || newBuild || incomplete, count: s.saleCount, fewSales, newBuild, incomplete };
 }
