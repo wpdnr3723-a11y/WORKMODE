@@ -10,7 +10,7 @@ export const maxDuration = 60;
 
 // GET /api/market?type=rh&lawd=28237&months=6&dong=십정동&area=59
 export async function GET(req: Request) {
-  const headers = cors(req);
+  const headers = cors();
   const q = new URL(req.url).searchParams;
   const type = (q.get("type") === "apt" ? "apt" : "rh") as HouseType;
   const lawd = q.get("lawd") ?? "";
