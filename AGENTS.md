@@ -4,8 +4,8 @@
 
 ## 구조
 - `src/lib/risk.ts` 위험도 계산 (전세가율, 부채비율, 순주택가액, 깡통전세, 경매 손실, HUG 추정). 금액 단위는 만원.
-- `src/lib/market.ts`, `src/app/api/market/route.web.ts` 국토부 실거래가 조회. `*.web.ts`는 웹 서버 전용이고 모바일 정적 빌드에서는 빠진다.
-- `src/lib/mapData.ts`, `src/app/MapTab.tsx`, `src/app/api/map/route.web.ts`, `src/app/api/tiles/...` 실거래 지도 (VWorld 지오코딩·타일 프록시)
+- `src/lib/market.ts`, `src/app/api/market/route.ts` 국토부 실거래가 조회. `src/app/api`는 웹 서버 전용이고 모바일 정적 빌드(`scripts/build-mobile.mjs`)에서는 빠진다.
+- `src/lib/mapData.ts`, `src/app/MapTab.tsx`, `src/app/api/map/route.ts`, `src/app/api/tiles/...` 실거래 지도 (VWorld 지오코딩·타일 프록시)
 - `src/lib/server/*` 서버 전용 (인증키 사용): 실거래가 조회, VWorld, CORS
 - `src/lib/schedule.ts` 일정 계산, `src/lib/native.ts` 앱 전용 기능 (알림, 공유)
 - `src/config/*` 판정 기준값, 인천 상담 연락처, 구·군 코드
