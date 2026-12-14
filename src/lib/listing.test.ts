@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { assessRisk } from "./risk";
 import { inputFromListing, marketQueryFor, marketSkipReason, parseListing, parseMan, priceFromSummary } from "./listing";
 
 describe("parseMan", () => {
@@ -53,7 +54,10 @@ describe("parseListing", () => {
 describe("listing → calculator", () => {
   it("does not invent a market price for rentals", () => {
     const x = inputFromListing({ kind: "jeonse", deposit: 18000 });
-    expect([x.myDeposit, x.marketPrice, x.registryChecked]).toEqual([18000, 0, false]);
+    expect([x.myDeposit, x.marketPrice, x.registryChecked, x.seniorDepositsUnknown]).toEqual([18000, 0, false, true]);
+    // 등기부만 확인해도 선순위 보증금을 모르면 결과는 잠정이어야 한다.
+    const checked = { ...x, marketPrice: 30000, registryChecked: true, buildingChecked: true, taxChecked: true, ownerChecked: true };
+    expect(assessRisk(checked)?.provisional).toBe(true);
     expect(inputFromListing({ kind: "sale", deposit: 30000 }).marketPrice).toBe(30000);
   });
 

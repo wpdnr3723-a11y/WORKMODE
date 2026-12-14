@@ -229,7 +229,8 @@ export type ListingMeta = {
  * 결과는 잠정으로 보인다. 시세는 실거래 조회가 끝나야 채운다 (그 전에는 0 = 모름).
  */
 export function inputFromListing(d: Pick<ListingDraft, "kind" | "deposit">): RiskInput {
-  const base = emptyInput();
+  // 공유 문구로는 다른 세입자의 선순위 보증금을 알 수 없다. 사용자가 따로 확인하기 전까지 '모름'으로 둔다.
+  const base: RiskInput = { ...emptyInput(), seniorDepositsUnknown: true };
   if (d.kind === "sale") return { ...base, marketPrice: d.deposit ?? 0 };
   return { ...base, myDeposit: d.deposit ?? 0 };
 }
