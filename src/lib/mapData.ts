@@ -1,3 +1,4 @@
+import { emptyInput, type RiskInput } from "./risk";
 // 지도 화면용 데이터 가공 (순수 함수)
 import type { HouseType } from "@/config/regions";
 import { RULES } from "@/config/rules";
@@ -146,4 +147,21 @@ export function groupByCoord(points: MapPoint[]): PointGroup[] {
     else m.set(id, { id, lat: p.lat, lng: p.lng, points: [p] });
   }
   return [...m.values()];
+}
+
+/**
+ * 지도에서 고른 다른 집의 거래로 새 계산 입력을 만든다.
+ * 이전 집의 공시가격·근저당·압류·서류 확인 값은 가져오지 않는다.
+ * 등기부를 아직 안 봤으므로 선순위 보증금은 '모름'으로 두어 결과가 잠정(최소치)으로 보이게 한다.
+ */
+export function inputFromDeal(deal: Deal, ref: PriceRef): RiskInput {
+  const base = emptyInput();
+  base.seniorDepositsUnknown = true;
+  if (deal.kind === "sale") return { ...base, marketPrice: deal.amount };
+  return {
+    ...base,
+    myDeposit: deal.amount,
+    marketPrice: ref ? ref.price : 0,
+    flags: { ...base.flags, priceUncertain: !ref || ref.count < RULES.marketMinSales },
+  };
 }

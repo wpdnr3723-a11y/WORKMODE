@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseGeocode } from "./geo";
 import type { Deal } from "./market";
-import { defaultFilter, dongStats, filterMapDeals, groupByAddress, groupByCoord, listingSearchUrl, priceReference } from "./mapData";
+import { defaultFilter, dongStats, filterMapDeals, groupByAddress, groupByCoord, inputFromDeal, listingSearchUrl, priceReference } from "./mapData";
 
 const d = (o: Partial<Deal>): Deal => ({
   kind: "sale", name: "A빌라", dong: "십정동", jibun: "1", area: 59, floor: "2", buildYear: 2015,
@@ -71,5 +71,18 @@ describe("parseGeocode", () => {
     expect(parseGeocode({ response: { status: "OK", result: { point: { x: "126.70", y: "37.48" } } } })).toEqual({ lat: 37.48, lng: 126.7 });
     expect(parseGeocode({ response: { status: "OK", result: { point: { x: "129.0", y: "35.1" } } } })).toBeNull();
     expect(parseGeocode({ response: { status: "NOT_FOUND" } })).toBeNull();
+  });
+});
+
+describe("inputFromDeal", () => {
+  it("starts fresh for another house and stays provisional", () => {
+    const x = inputFromDeal(d({ kind: "jeonse", amount: 20000 }), { price: 25000, count: 2, basis: "dong" });
+    expect(x.publicPrice).toBeUndefined();
+    expect(x.seniorMortgage).toBe(0);
+    expect(x.seniorDepositsUnknown).toBe(true);
+    expect(x.flags.priceUncertain).toBe(true);
+    expect([x.myDeposit, x.marketPrice]).toEqual([20000, 25000]);
+    expect(inputFromDeal(d({ kind: "wolse", amount: 1000 }), null).marketPrice).toBe(0);
+    expect(inputFromDeal(d({ kind: "sale", amount: 30000 }), null)).toMatchObject({ marketPrice: 30000, myDeposit: 0 });
   });
 });

@@ -4,12 +4,13 @@ import { useMemo, useState } from "react";
 import { CONTACTS, CONTACTS_CHECKED_AT, LINKS } from "@/config/contacts";
 import { RULES, pct } from "@/config/rules";
 import { CLAUSES, STAGES } from "@/data/checklist";
-import { assessRisk, fmtMan, type Level, type RiskInput } from "@/lib/risk";
+import { assessRisk, emptyInput, fmtMan, type Level, type RiskInput } from "@/lib/risk";
 import { buildReminders, toIcs } from "@/lib/schedule";
 import MarketLookup, { defaultQuery } from "./MarketLookup";
 import MapTab, { type UseDeal } from "./MapTab";
 import { cancelNotifications, isNative, saveFile, scheduleNotifications } from "@/lib/native";
 import { exportJson, newProperty, normalize, useProperties, type Property } from "@/lib/store";
+import { inputFromDeal } from "@/lib/mapData";
 
 const TABS = ["계산", "지도", "체크리스트", "특약", "일정", "비교", "상담"] as const;
 type Tab = (typeof TABS)[number];
@@ -32,28 +33,49 @@ export default function App() {
 
   // 지도에서 고른 거래를 지금 후보의 계산 값으로 채운다.
   const applyMapDeal: UseDeal = (deal, ref, address) => {
-    const i = current.input;
-    if (deal.kind === "sale") {
-      update({ address, input: { ...i, marketPrice: deal.amount } });
-      alert(`${current.name}의 매매 시세를 ${fmtMan(deal.amount)}으로 넣었어요.`);
-    } else {
-      // 매매 시세 근거가 없거나 적으면 '시세 근거 약함'을 켠다 (실제보다 안전하게 보이지 않도록)
-      const weak = !ref || ref.count < RULES.marketMinSales;
+    const priceText = deal.kind === "sale"
+      ? `매매 시세 ${fmtMan(deal.amount)}`
+      : `보증금 ${fmtMan(deal.amount)}, ` +
+        (ref
+          ? `시세 ${fmtMan(ref.price)}(${ref.basis === "building" ? "같은 건물" : "같은 동"} 매매 ${ref.count}건 중앙값${ref.count < RULES.marketMinSales ? ", 거래가 적어 '시세 근거 약함' 체크" : ""})`
+          : "시세는 비슷한 매매 거래가 없어 비워 둠");
+
+    // 같은 집이면 지금 후보에 금액만 채운다 (공시가격·등기부 값은 그 집 것이므로 유지)
+    if (current.address === address) {
+      const i = current.input;
+      const next = inputFromDeal(deal, ref);
       update({
-        address,
-        input: {
-          ...i,
-          myDeposit: deal.amount,
-          marketPrice: ref ? ref.price : 0, // 근거가 없으면 이전 집 시세를 남기지 않고 비운다
-          flags: { ...i.flags, priceUncertain: i.flags.priceUncertain || weak },
-        },
+        input: deal.kind === "sale"
+          ? { ...i, marketPrice: next.marketPrice }
+          : {
+              ...i,
+              myDeposit: next.myDeposit,
+              marketPrice: next.marketPrice,
+              flags: { ...i.flags, priceUncertain: i.flags.priceUncertain || next.flags.priceUncertain },
+            },
       });
-      alert(
-        ref
-          ? `${current.name}에 보증금 ${fmtMan(deal.amount)}, 시세 ${fmtMan(ref.price)}(${ref.basis === "building" ? "같은 건물" : "같은 동"} 매매 ${ref.count}건 중앙값)을 넣었어요.${weak ? " 매매 거래가 적어 '시세 근거 약함'도 체크했어요." : ""}`
-          : `${current.name}에 보증금 ${fmtMan(deal.amount)}을 넣었어요. 비슷한 매매 거래가 없어 시세 칸을 비웠어요. 시세를 직접 확인해 넣어 주세요.`,
-      );
+      alert(`${current.name}에 값을 넣었어요: ${priceText}.`);
+      setTab("계산");
+      return;
     }
+
+    // 다른 집이면 이전 집의 공시가격·근저당·압류·체크 값이 섞이지 않게 새 후보로 만든다
+    const fresh = {
+      ...newProperty(list.length + 1),
+      name: deal.name || `${address.split(" ").slice(2, 4).join(" ")}`,
+      address,
+      input: inputFromDeal(deal, ref),
+    };
+    if (isBlank(current)) {
+      setList((l) => l.map((p) => (p.id === current.id ? { ...fresh, id: p.id } : p)));
+    } else {
+      setList((l) => [...l, fresh]);
+      setCurrentId(fresh.id);
+    }
+    alert(
+      `'${fresh.name}' 후보를 ${isBlank(current) ? "채웠어요" : "새로 만들었어요"}: ${priceText}.\n` +
+        "등기부를 아직 확인하지 않아 근저당·선순위 보증금·공시가격이 비어 있어요. 결과는 잠정이니 등기부 값을 꼭 넣어 주세요.",
+    );
     setTab("계산");
   };
 
@@ -469,5 +491,16 @@ function Contacts() {
         </ul>
       </section>
     </>
+  );
+}
+
+// 아무것도 입력하지 않은 후보인지 (지도에서 고른 집으로 그대로 채워도 되는지)
+function isBlank(p: Property) {
+  return (
+    !p.address &&
+    !p.memo &&
+    JSON.stringify(p.input) === JSON.stringify(emptyInput()) &&
+    !Object.values(p.checks).some(Boolean) &&
+    !Object.values(p.dates).some(Boolean)
   );
 }

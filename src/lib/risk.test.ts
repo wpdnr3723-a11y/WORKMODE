@@ -64,3 +64,13 @@ describe("fmtMan", () => {
     expect(fmtMan(3500)).toBe("3,500만원");
   });
 });
+
+describe("map-filled input", () => {
+  it("does not show HUG as eligible before 등기부 values are entered", async () => {
+    const { inputFromDeal } = await import("./mapData");
+    const x = { ...inputFromDeal({ kind: "jeonse", name: "A", dong: "십정동", jibun: "1", area: 59, floor: "2", buildYear: 2015, date: "2026-11-01", amount: 20000, monthlyRent: 0 }, { price: 30000, count: 6, basis: "building" }), publicPrice: 25000 };
+    const r = assessRisk(x)!;
+    expect(r.provisional).toBe(true);
+    expect(r.hug?.eligible).toBeNull();
+  });
+});
