@@ -45,14 +45,15 @@ export async function scheduleNotifications(propertyId: string, reminders: Remin
   return list.length;
 }
 
-// 후보를 지울 때 그 후보의 예약 알림을 모두 취소한다.
-export async function cancelNotifications(propertyIds: string[]) {
-  if (!isNative() || propertyIds.length === 0) return;
+// 후보를 지우거나 날짜가 바뀔 때 그 후보의 예약 알림을 모두 취소한다. 취소한 개수를 돌려준다.
+export async function cancelNotifications(propertyIds: string[]): Promise<number> {
+  if (!isNative() || propertyIds.length === 0) return 0;
   const { LocalNotifications } = await import("@capacitor/local-notifications");
   const pending = await LocalNotifications.getPending();
   const bases = propertyIds.map(idBase);
   const mine = pending.notifications.filter((n) => bases.some((b) => n.id >= b && n.id < b + 100));
   if (mine.length) await LocalNotifications.cancel({ notifications: mine.map((n) => ({ id: n.id })) });
+  return mine.length;
 }
 
 // 집마다 겹치지 않는 알림 id 구간 (Android는 32비트 정수만 허용)

@@ -329,14 +329,25 @@ const DATE_FIELDS: [keyof Property["dates"], string][] = [
 
 function Schedule({ p, update }: { p: Property; update: (x: Partial<Property>) => void }) {
   const reminders = buildReminders(p.dates, p.name);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // 날짜가 바뀌면 예전 날짜로 잡힌 휴대폰 알림은 틀린 알림이 되므로 취소한다.
+  const changeDate = async (k: keyof Property["dates"], v: string) => {
+    update({ dates: { ...p.dates, [k]: v || undefined } });
+    if (!isNative()) return;
+    const n = await cancelNotifications([p.id]);
+    if (n > 0) setNotice(`날짜가 바뀌어 예약했던 알림 ${n}개를 취소했어요. 아래 버튼으로 다시 예약해 주세요.`);
+  };
+
   return (
     <section className="card">
       <h2>일정 알림</h2>
+      {notice && <p className="warnbox">{notice}</p>}
       <div className="grid">
         {DATE_FIELDS.map(([k, label]) => (
           <label key={k}>
             {label}
-            <input type="date" value={p.dates[k] ?? ""} onChange={(e) => update({ dates: { ...p.dates, [k]: e.target.value || undefined } })} />
+            <input type="date" value={p.dates[k] ?? ""} onChange={(e) => void changeDate(k, e.target.value)} />
           </label>
         ))}
       </div>
@@ -355,6 +366,7 @@ function Schedule({ p, update }: { p: Property; update: (x: Partial<Property>) =
               onClick={async () => {
                 try {
                   const n = await scheduleNotifications(p.id, reminders);
+                  setNotice(null);
                   alert(n ? `알림 ${n}개를 예약했어요. 그날 오전 9시에 알려드려요.` : "예약할 앞으로의 일정이 없어요.");
                 } catch (e) {
                   alert(e instanceof Error ? e.message : "알림 예약에 실패했어요.");
