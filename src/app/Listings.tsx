@@ -21,17 +21,37 @@ export default function CompareTab({
   onAdd,
   shared,
   clearShared,
+  startBlank,
+  goMap,
 }: {
   list: Property[];
   pick: (id: string) => void;
   onAdd: AddListing;
   shared: string;
   clearShared: () => void;
+  startBlank: () => void;
+  goMap: () => void;
 }) {
+  // 아직 아무 값도 넣은 후보가 없으면 비교 카드 대신 시작 방법을 먼저 보여 준다.
+  const started = list.some((p) => p.listing || p.input.marketPrice || p.input.myDeposit);
   return (
     <>
+      {!started && (
+        <section className="card start">
+          <h2>어떻게 시작할까요?</h2>
+          <ol className="howto">
+            <li><b>매물 앱에서 공유</b> 버튼을 눌러 이 앱을 고르거나, 매물 문구를 아래에 붙여넣으세요. 보증금·면적·위치를 자동으로 읽어요.</li>
+            <li>담은 후보의 <b>점검</b> 화면에서 &lsquo;다음 할 일&rsquo;을 하나씩 채우세요. 등기부등본 값을 넣어야 결과가 정확해져요.</li>
+            <li>후보가 여러 개면 이 화면에서 <b>한눈에 비교</b>돼요.</li>
+          </ol>
+          <div className="actions">
+            <button onClick={startBlank}>✏️ 직접 입력해서 점검</button>
+            <button onClick={goMap}>🗺️ 지도에서 실거래 보기</button>
+          </div>
+        </section>
+      )}
       <ListingImport onAdd={onAdd} shared={shared} clearShared={clearShared} />
-      <CompareCards list={list} pick={pick} />
+      {started && <CompareCards list={list} pick={pick} />}
       <SiteLinks />
     </>
   );
@@ -131,7 +151,7 @@ function ListingImport({ onAdd, shared, clearShared }: { onAdd: AddListing; shar
               </select>
             </label>
           </div>
-          {form.house === "officetel" && <p className="muted small">오피스텔은 아직 실거래 시세를 불러오지 못해요. 시세는 계산 탭에서 직접 넣어 주세요.</p>}
+          {form.house === "officetel" && <p className="muted small">오피스텔은 아직 실거래 시세를 불러오지 못해요. 시세는 점검 화면에서 직접 넣어 주세요.</p>}
           {form.url && <p className="small">출처: {SOURCE_NAME[form.source]} · <a href={form.url} target="_blank" rel="noreferrer">원래 매물 열기 ↗</a></p>}
           <p><button className="primary" disabled={busy || !form.deposit} onClick={add}>{busy ? "담는 중…" : "후보로 담기"}</button></p>
         </>
@@ -144,7 +164,7 @@ function ListingImport({ onAdd, shared, clearShared }: { onAdd: AddListing; shar
 function CompareCards({ list, pick }: { list: Property[]; pick: (id: string) => void }) {
   return (
     <section className="card">
-      <h2>후보 비교</h2>
+      <h2>내 후보 비교 ({list.length})</h2>
       <p className="muted small">
         같은 기준으로 계산한 결과예요. 시세는 같은 동·비슷한 면적의 최근 실거래(이미 거래된 집) 중앙값으로 추정한 값이라 실제 이 집 값과 다를 수 있어요.
       </p>
@@ -171,7 +191,7 @@ function CompareCards({ list, pick }: { list: Property[]; pick: (id: string) => 
               </div>
               {l?.priceNote && <p className="muted small">{l.priceNote}</p>}
               <div className="actions">
-                <button className="small" onClick={() => pick(p.id)}>계산·서류 보기</button>
+                <button className="small primary" onClick={() => pick(p.id)}>점검하기 →</button>
                 {l?.url && <a className="btn small" href={l.url} target="_blank" rel="noreferrer">{SOURCE_NAME[l.source]} ↗</a>}
               </div>
             </div>

@@ -62,8 +62,7 @@ export default function MarketLookup({
   const weak = s && (s.reliability !== "high" || s.newBuildShare >= RULES.newBuildShareWarn);
 
   return (
-    <section className="card">
-      <h2>실거래가로 시세 불러오기</h2>
+    <div>
       <div className="grid">
         <label>주택 유형
           <select value={query.type} onChange={(e) => set({ type: e.target.value as HouseType })}>
@@ -143,6 +142,6 @@ export default function MarketLookup({
           <p className="muted small">출처: 국토교통부 실거래가 공개 자료 (해제 거래 제외, 전세가율은 월세 제외). 계약 신고 기한 때문에 최근 1개월은 덜 잡힐 수 있어요.</p>
         </>
       )}
-    </section>
+    </div>
   );
 }
