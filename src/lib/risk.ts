@@ -37,7 +37,10 @@ export type RiskResult = {
   netHouseValue: number; // 순주택가액
   isKkangtong: boolean; // 깡통전세
   auction: AuctionRow[];
-  hug?: { limit: number; eligible: boolean };
+  // eligible: true 가능성 있음 / false 어려움 / null 판단 보류(모르는 선순위 금액이 있음)
+  hug?: { limit: number; eligible: boolean | null };
+  // 선순위 보증금을 몰라서, 알려진 채권만 반영한 잠정 결과인지
+  provisional: boolean;
   signals: Signal[];
 };
 
@@ -78,10 +81,15 @@ export function assessRisk(input: RiskInput): RiskResult | null {
     return { rate, salePrice, recoverable, loss: myDeposit - recoverable };
   });
 
+  const provisional = input.seniorDepositsUnknown;
+
+  // HUG 판정에도 계산에 쓰는 선순위 전부(근저당 + 선순위 보증금 + 압류 채권)를 넣는다.
+  // 모르는 선순위 금액이 있으면 '가능성 있음'은 보류한다 (넘는 경우는 그대로 '어려움').
   let hug: RiskResult["hug"];
   if (input.publicPrice && input.publicPrice > 0) {
     const limit = input.publicPrice * RULES.hugPublicPriceMultiplier * RULES.hugLtvLimit;
-    hug = { limit, eligible: input.seniorMortgage + input.seniorDeposits + myDeposit <= limit };
+    const within = seniorTotal + myDeposit <= limit;
+    hug = { limit, eligible: within ? (provisional ? null : true) : false };
   }
 
   const signals: Signal[] = [];
@@ -102,13 +110,16 @@ export function assessRisk(input: RiskInput): RiskResult | null {
       `낙찰가율 ${pct(worst.rate)}로 경매되면 보증금 중 약 ${fmtMan(worst.loss)}을 못 돌려받을 수 있어요.`,
     );
 
-  if (hug && !hug.eligible)
+  if (hug && hug.eligible === false)
     add("danger", `HUG 보증 추정 한도(${fmtMan(hug.limit)})를 넘어 보증보험 가입이 어려울 수 있어요.`);
   if (!hug) add("warn", "공시가격을 넣으면 HUG 보증 가입 가능성을 추정해 드려요.");
 
   const f = input.flags;
-  if (input.seniorDepositsUnknown)
-    add("danger", "선순위 보증금을 몰라요. 모르는 상태는 위험으로 봐야 해요 (전입세대 확인서·확정일자 현황 확인).");
+  if (provisional)
+    add(
+      "danger",
+      "선순위 보증금을 몰라요. 부채비율·경매 회수액은 알려진 채권만 넣은 결과라 실제보다 좋게 보여요. 전입세대 확인서·확정일자 부여 현황으로 금액을 먼저 확인하세요.",
+    );
   if (f.trust) add("danger", "신탁등기가 있어요. 신탁원부와 수탁사 동의서 없이 계약하면 안 돼요.");
   if (f.ownerMismatch) add("danger", "계약하는 사람이 등기부상 소유자와 달라요.");
   if (f.taxArrears) add("danger", "임대인의 세금 체납이 있어요. 체납 세금은 내 보증금보다 먼저 가져갈 수 있어요.");
@@ -123,7 +134,7 @@ export function assessRisk(input: RiskInput): RiskResult | null {
       ? "warn"
       : "ok";
 
-  return { level, jeonseRatio, totalRatio, netHouseValue, isKkangtong, auction, hug, signals };
+  return { level, jeonseRatio, totalRatio, netHouseValue, isKkangtong, auction, hug, provisional, signals };
 }
 
 export function fmtMan(man: number): string {

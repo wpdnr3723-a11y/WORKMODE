@@ -190,23 +190,29 @@ function Calculator({ p, update, goContacts }: { p: Property; update: (x: Partia
       ) : (
         <section className={`card result ${r.level}`}>
           <h2>결과: {LEVEL_LABEL[r.level]}</h2>
+          {r.provisional && (
+            <p className="errbox">
+              선순위 보증금을 모르는 상태예요. 아래 부채비율·순주택가액·경매 회수액은 <b>알려진 채권만 넣은 잠정 수치</b>라
+              실제로는 더 나쁠 수 있어요.
+            </p>
+          )}
           <div className="stats">
             <Stat label="전세가율" value={`${Math.round(r.jeonseRatio * 100)}%`} sub={`내 보증금 ÷ 시세 (${pct(RULES.jeonseRatioDanger)} 초과 위험)`} />
-            <Stat label="선순위 포함 부채비율" value={`${Math.round(r.totalRatio * 100)}%`} sub={`${pct(RULES.totalRatioWarn)} 이하 권장`} />
-            <Stat label="순주택가액" value={fmtMan(r.netHouseValue)} sub="시세 − 선순위 채권" />
-            <Stat label="깡통전세" value={r.isKkangtong ? "해당" : "아님"} sub="선순위 + 보증금 > 시세" />
+            <Stat label="선순위 포함 부채비율" value={`${Math.round(r.totalRatio * 100)}%${r.provisional ? " 이상" : ""}`} sub={`${pct(RULES.totalRatioWarn)} 이하 권장`} />
+            <Stat label="순주택가액" value={`${fmtMan(r.netHouseValue)}${r.provisional ? " 이하" : ""}`} sub="시세 − 선순위 채권" />
+            <Stat label="깡통전세" value={r.isKkangtong ? "해당" : r.provisional ? "확인 불가" : "아님"} sub="선순위 + 보증금 > 시세" />
           </div>
 
           <h3>경매로 넘어가면</h3>
           <table>
-            <thead><tr><th>낙찰가율</th><th>낙찰가</th><th>돌려받는 돈</th><th>손실</th></tr></thead>
+            <thead><tr><th>낙찰가율</th><th>낙찰가</th><th>돌려받는 돈{r.provisional ? " (최대)" : ""}</th><th>손실{r.provisional ? " (최소)" : ""}</th></tr></thead>
             <tbody>
               {r.auction.map((a) => (
                 <tr key={a.rate} className={a.loss > 0 ? "lossrow" : ""}>
                   <td>{Math.round(a.rate * 100)}%</td>
                   <td>{fmtMan(a.salePrice)}</td>
                   <td>{fmtMan(a.recoverable)}</td>
-                  <td>{a.loss > 0 ? fmtMan(a.loss) : "-"}</td>
+                  <td>{a.loss > 0 ? fmtMan(a.loss) : r.provisional ? "확인 불가" : "-"}</td>
                 </tr>
               ))}
             </tbody>
@@ -216,7 +222,7 @@ function Calculator({ p, update, goContacts }: { p: Property; update: (x: Partia
           {r.hug && (
             <p>
               HUG 보증 추정 한도: <b>{fmtMan(r.hug.limit)}</b> (공시가격 × {pct(RULES.hugPublicPriceMultiplier * RULES.hugLtvLimit)}) →{" "}
-              <b>{r.hug.eligible ? "가입 가능성 있음" : "가입 어려울 수 있음"}</b>
+              <b>{r.hug.eligible === true ? "가입 가능성 있음" : r.hug.eligible === false ? "가입 어려울 수 있음" : "판단 보류 (선순위 보증금 미확인)"}</b>
               <br /><span className="muted small">추정치예요. 실제 가입 가능 여부는 HUG(1566-9009)에서 확인하세요.</span>
             </p>
           )}

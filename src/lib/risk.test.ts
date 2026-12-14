@@ -37,9 +37,23 @@ describe("assessRisk", () => {
     expect(r.hug!.eligible).toBe(false);
   });
 
-  it("unknown senior deposits is danger", () => {
-    const r = assessRisk({ ...base(), myDeposit: 10000, publicPrice: 25000, seniorDepositsUnknown: true })!;
+  it("unknown senior deposits is danger, provisional, and withholds positive HUG", () => {
+    const r = assessRisk({ ...base(), myDeposit: 15000, publicPrice: 25000, seniorDepositsUnknown: true })!;
     expect(r.level).toBe("danger");
+    expect(r.provisional).toBe(true);
+    expect(r.hug!.eligible).toBeNull();
+  });
+
+  it("unknown senior deposits still reports HUG failure when known debt already exceeds", () => {
+    const r = assessRisk({ ...base(), myDeposit: 20000, publicPrice: 15000, seniorDepositsUnknown: true })!;
+    expect(r.hug!.eligible).toBe(false);
+  });
+
+  it("HUG check includes seizures", () => {
+    // 한도 20000*1.26 = 25200, 보증금 20000 + 압류 6000 = 26000 > 한도
+    const r = assessRisk({ ...base(), myDeposit: 20000, publicPrice: 20000, seizures: 6000 })!;
+    expect(r.hug!.limit).toBeCloseTo(25200);
+    expect(r.hug!.eligible).toBe(false);
   });
 });
 
