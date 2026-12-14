@@ -170,13 +170,13 @@ function Money({ label, value, onChange, hint }: { label: string; value: number 
   );
 }
 
-const FLAG_LABELS: [keyof RiskInput["flags"], string][] = [
-  ["trust", "등기부에 신탁등기가 있다"],
-  ["ownerMismatch", "계약하는 사람이 등기부 소유자와 다르다"],
-  ["taxArrears", "임대인 세금 체납이 확인됐다"],
-  ["nonResidential", "건축물대장 용도가 주택이 아니다 (근린생활시설 등)"],
-  ["illegalBuilding", "위반건축물로 등재되어 있다"],
-  ["priceUncertain", "신축이거나 실거래가 적어 시세 근거가 약하다"],
+type CheckKey = "registryChecked" | "buildingChecked" | "taxChecked" | "ownerChecked";
+// 서류별로 '확인했다'와 거기서 찾을 수 있는 위험을 묶는다. 확인 전에는 위험 체크가 비어 있어도 '문제 없음'이 아니다.
+const DOC_GROUPS: { check: CheckKey; doc: string; flags: [keyof RiskInput["flags"], string][] }[] = [
+  { check: "registryChecked", doc: "등기부등본 (근저당·압류·신탁)", flags: [["trust", "신탁등기가 있다"]] },
+  { check: "buildingChecked", doc: "건축물대장", flags: [["nonResidential", "용도가 주택이 아니다 (근린생활시설 등)"], ["illegalBuilding", "위반건축물로 등재되어 있다"]] },
+  { check: "taxChecked", doc: "임대인 납세증명서 (국세·지방세)", flags: [["taxArrears", "체납이 있다"]] },
+  { check: "ownerChecked", doc: "신분증과 등기부 소유자 대조", flags: [["ownerMismatch", "계약하는 사람이 소유자와 다르다 (대리인 등)"]] },
 ];
 
 function Calculator({ p, update, goContacts }: { p: Property; update: (x: Partial<Property>) => void; goContacts: () => void }) {
@@ -215,12 +215,24 @@ function Calculator({ p, update, goContacts }: { p: Property; update: (x: Partia
 
       <section className="card">
         <h2>서류에서 확인한 것</h2>
-        {FLAG_LABELS.map(([k, label]) => (
-          <label key={k} className="check">
-            <input type="checkbox" checked={i.flags[k]} onChange={(e) => set({ flags: { ...i.flags, [k]: e.target.checked } })} />
-            {label}
-          </label>
+        {DOC_GROUPS.map((g) => (
+          <div key={g.check} className="docgroup">
+            <label className="check">
+              <input type="checkbox" checked={i[g.check]} onChange={(e) => set({ [g.check]: e.target.checked })} />
+              <b>{g.doc}</b> 확인함
+            </label>
+            {g.flags.map(([k, label]) => (
+              <label key={k} className="check sub">
+                <input type="checkbox" checked={i.flags[k]} onChange={(e) => set({ flags: { ...i.flags, [k]: e.target.checked } })} />
+                {label}
+              </label>
+            ))}
+          </div>
         ))}
+        <label className="check">
+          <input type="checkbox" checked={i.flags.priceUncertain} onChange={(e) => set({ flags: { ...i.flags, priceUncertain: e.target.checked } })} />
+          신축이거나 실거래가 적어 시세 근거가 약하다
+        </label>
       </section>
 
       {!r ? (

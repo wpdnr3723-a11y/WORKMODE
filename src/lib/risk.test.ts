@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { assessRisk, emptyInput, fmtMan } from "./risk";
 
-const base = () => ({ ...emptyInput(), marketPrice: 30000, registryChecked: true });
+const base = () => ({ ...emptyInput(), marketPrice: 30000, registryChecked: true, buildingChecked: true, taxChecked: true, ownerChecked: true });
 
 describe("assessRisk", () => {
   it("returns null without price or deposit", () => {
@@ -64,6 +64,13 @@ describe("registry not checked", () => {
     expect(r.provisional).toBe(true);
     expect(r.unknowns).toEqual(["등기부 근저당·압류"]);
     expect(r.hug!.eligible).toBeNull();
+  });
+
+  it("unchecked documents keep the result from looking ok", () => {
+    const r = assessRisk({ ...base(), taxChecked: false, myDeposit: 15000, publicPrice: 25000 })!;
+    expect(r.level).toBe("warn");
+    expect(r.provisional).toBe(false);
+    expect(r.signals.some((s) => s.text.includes("임대인 납세증명서"))).toBe(true);
   });
 
   it("fresh input defaults to not checked", () => {

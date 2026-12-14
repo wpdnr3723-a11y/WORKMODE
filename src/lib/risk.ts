@@ -9,6 +9,10 @@ export type RiskInput = {
   seniorDepositsUnknown: boolean; // 다가구 등에서 선순위 보증금을 모름
   seizures: number; // 압류·가압류 등 채권액
   registryChecked: boolean; // 등기부등본을 떼서 근저당·압류를 확인했는지 (안 했으면 0은 '모름')
+  // 아래 서류를 안 봤으면 해당 위험 체크가 비어 있어도 '문제 없음'이 아니라 '모름'이다.
+  buildingChecked: boolean; // 건축물대장 (용도·위반건축물)
+  taxChecked: boolean; // 임대인 납세증명서 (국세·지방세 체납)
+  ownerChecked: boolean; // 신분증과 등기부 소유자 대조
   myDeposit: number; // 내 보증금
   flags: {
     trust: boolean; // 신탁등기
@@ -54,6 +58,9 @@ export const emptyInput = (): RiskInput => ({
   seniorDepositsUnknown: false,
   seizures: 0,
   registryChecked: false,
+  buildingChecked: false,
+  taxChecked: false,
+  ownerChecked: false,
   myDeposit: 0,
   flags: {
     trust: false,
@@ -132,6 +139,13 @@ export function assessRisk(input: RiskInput): RiskResult | null {
       "danger",
       "선순위 보증금을 몰라요. 부채비율·경매 회수액은 알려진 채권만 넣은 결과라 실제보다 좋게 보여요. 전입세대 확인서·확정일자 부여 현황으로 금액을 먼저 확인하세요.",
     );
+  const notChecked = [
+    !input.buildingChecked && "건축물대장",
+    !input.taxChecked && "임대인 납세증명서",
+    !input.ownerChecked && "신분증·소유자 대조",
+  ].filter((x): x is string => !!x);
+  if (notChecked.length)
+    add("warn", `아직 확인하지 않은 서류가 있어요: ${notChecked.join(", ")}. 확인 전에는 위반건축물·세금 체납·대리 계약 위험을 알 수 없어요.`);
   if (f.trust) add("danger", "신탁등기가 있어요. 신탁원부와 수탁사 동의서 없이 계약하면 안 돼요.");
   if (f.ownerMismatch) add("danger", "계약하는 사람이 등기부상 소유자와 달라요.");
   if (f.taxArrears) add("danger", "임대인의 세금 체납이 있어요. 체납 세금은 내 보증금보다 먼저 가져갈 수 있어요.");
