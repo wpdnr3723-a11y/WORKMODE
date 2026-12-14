@@ -131,10 +131,11 @@ export default function App() {
                   data.every((x) => x && typeof x === "object" && typeof x.id === "string" && x.id);
                 if (!valid) throw new Error();
                 const next = data.map(normalize);
-                // 백업으로 바뀌면서 사라지는 후보의 알림은 취소
-                void cancelNotifications(list.filter((p) => !next.some((n: Property) => n.id === p.id)).map((p) => p.id));
+                // 백업은 목록 전체를 바꾸므로, 날짜가 같든 다르든 기존 예약 알림은 모두 취소한다.
+                const cancelled = await cancelNotifications(list.map((p) => p.id));
                 setList(next);
                 setCurrentId(null);
+                if (cancelled > 0) alert(`백업을 불러오면서 예약했던 휴대폰 알림 ${cancelled}개를 취소했어요. 일정 탭에서 다시 예약해 주세요.`);
               } catch {
                 alert("백업 파일을 읽지 못했어요.");
               }
