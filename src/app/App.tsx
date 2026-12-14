@@ -31,7 +31,7 @@ export default function App() {
   const update = (patch: Partial<Property>) =>
     setList((l) => l.map((p) => (p.id === current.id ? { ...p, ...patch } : p)));
 
-  // 지도에서 고른 거래를 지금 후보의 계산 값으로 채운다.
+  // 지도에서 고른 거래로 새 후보를 만들어 계산 값을 채운다.
   const applyMapDeal: UseDeal = (deal, ref, address) => {
     const priceText = deal.kind === "sale"
       ? `매매 시세 ${fmtMan(deal.amount)}`
@@ -40,29 +40,11 @@ export default function App() {
           ? `시세 ${fmtMan(ref.price)}(${ref.basis === "building" ? "같은 건물" : "같은 동"} 매매 ${ref.count}건 중앙값${ref.count < RULES.marketMinSales ? ", 거래가 적어 '시세 근거 약함' 체크" : ""})`
           : "시세는 비슷한 매매 거래가 없어 비워 둠");
 
-    // 같은 집이면 지금 후보에 금액만 채운다 (공시가격·등기부 값은 그 집 것이므로 유지)
-    if (current.address === address) {
-      const i = current.input;
-      const next = inputFromDeal(deal, ref);
-      update({
-        input: deal.kind === "sale"
-          ? { ...i, marketPrice: next.marketPrice }
-          : {
-              ...i,
-              myDeposit: next.myDeposit,
-              marketPrice: next.marketPrice,
-              flags: { ...i.flags, priceUncertain: i.flags.priceUncertain || next.flags.priceUncertain },
-            },
-      });
-      alert(`${current.name}에 값을 넣었어요: ${priceText}.`);
-      setTab("계산");
-      return;
-    }
-
-    // 다른 집이면 이전 집의 공시가격·근저당·압류·체크 값이 섞이지 않게 새 후보로 만든다
+    // 실거래가에는 호수가 없어 같은 세대인지 알 수 없다.
+    // 이전 후보의 공시가격·근저당·압류·체크 값이 섞이지 않게 항상 새 후보로 만든다 (빈 후보면 그 자리에 채움).
     const fresh = {
       ...newProperty(list.length + 1),
-      name: deal.name || `${address.split(" ").slice(2, 4).join(" ")}`,
+      name: `${deal.name || address.split(" ").slice(2, 4).join(" ")}${deal.floor ? ` ${deal.floor}층` : ""}`,
       address,
       input: inputFromDeal(deal, ref),
     };
