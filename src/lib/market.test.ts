@@ -65,3 +65,11 @@ describe("market parsing", () => {
     expect(normalizeServiceKey("abc+def==")).toBe("abc+def==");
   });
 });
+
+describe("paging", () => {
+  it("reads totalCount", async () => {
+    const { parseTotalCount } = await import("./market");
+    expect(parseTotalCount("<body><items></items><numOfRows>1000</numOfRows><pageNo>1</pageNo><totalCount>2345</totalCount></body>")).toBe(2345);
+    expect(parseTotalCount("<body></body>")).toBe(0);
+  });
+});

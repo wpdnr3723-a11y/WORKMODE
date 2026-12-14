@@ -88,6 +88,10 @@ export function parseDeals(xml: string, kind: "sale" | "rent"): Deal[] {
   return deals;
 }
 
+export function parseTotalCount(xml: string): number {
+  return num(pick(xml, ["totalCount"]));
+}
+
 export type MarketFilter = { dong?: string; area?: number; areaTolerance?: number; name?: string };
 
 export function filterDeals(deals: Deal[], f: MarketFilter): Deal[] {

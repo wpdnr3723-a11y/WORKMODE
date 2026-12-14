@@ -12,7 +12,7 @@ export type MarketQuery = { type: HouseType; lawd: string; dong: string; area?: 
 
 export const defaultQuery = (): MarketQuery => ({ type: "rh", lawd: "28237", dong: "", area: undefined, name: "", months: 6 });
 
-type Resp = { summary: MarketSummary; deals: Deal[]; months: number };
+type Resp = { summary: MarketSummary; deals: Deal[]; months: number; incomplete?: boolean };
 
 export default function MarketLookup({
   query,
@@ -103,6 +103,9 @@ export default function MarketLookup({
             <div className="stat"><span className="muted small">시세 신뢰도</span><b>{s.reliability === "high" ? "보통 이상" : s.reliability === "low" ? "낮음" : "거래 없음"}</b></div>
           </div>
 
+          {data!.incomplete && (
+            <p className="warnbox">거래가 너무 많아 일부만 가져왔어요. 동·면적 조건을 좁히거나 기간을 줄여 보세요.</p>
+          )}
           {weak && (
             <p className="warnbox">
               {s.reliability !== "high" && `매매 거래가 ${s.saleCount}건뿐이라 시세를 믿기 어려워요. `}

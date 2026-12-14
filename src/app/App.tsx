@@ -91,10 +91,16 @@ export default function App() {
             accept="application/json"
             onChange={async (e) => {
               const f = e.target.files?.[0];
+              e.target.value = ""; // 같은 파일을 다시 고를 수 있게
               if (!f) return;
               try {
                 const data = JSON.parse(await f.text());
-                if (!Array.isArray(data)) throw new Error();
+                // 빈 목록이나 후보 형식이 아닌 파일은 기존 목록을 건드리기 전에 거부
+                const valid =
+                  Array.isArray(data) &&
+                  data.length > 0 &&
+                  data.every((x) => x && typeof x === "object" && typeof x.id === "string" && x.id);
+                if (!valid) throw new Error();
                 const next = data.map(normalize);
                 // 백업으로 바뀌면서 사라지는 후보의 알림은 취소
                 void cancelNotifications(list.filter((p) => !next.some((n: Property) => n.id === p.id)).map((p) => p.id));
