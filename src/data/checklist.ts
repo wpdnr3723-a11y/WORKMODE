@@ -1,3 +1,5 @@
+import { RULES, pct } from "@/config/rules";
+
 // 체크리스트 문구는 이 앱에서 새로 작성한 것이다.
 // 참고 자료: 서울시 '전세사기 예방 8가지'(공공누리 4유형, 문구 미사용), 국토부 안심전세 계약 체크리스트.
 
@@ -28,7 +30,7 @@ export const STAGES: CheckStage[] = [
       {
         id: "ratio",
         title: "전세가율·부채비율 계산",
-        how: "이 앱의 '계산' 탭에 시세, 근저당, 선순위 보증금, 내 보증금을 넣어요. 전세가율 80%, 선순위 포함 부채비율 70~80%가 경고선이에요.",
+        how: `이 앱의 '계산' 탭에 시세, 근저당, 선순위 보증금, 내 보증금을 넣어요. 전세가율 ${pct(RULES.jeonseRatioDanger)}, 선순위 포함 부채비율 ${pct(RULES.totalRatioWarn)}~${pct(RULES.totalRatioDanger)}가 경고선이에요.`,
       },
       {
         id: "registry",

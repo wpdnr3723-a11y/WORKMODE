@@ -7,7 +7,7 @@ import { CLAUSES, STAGES } from "@/data/checklist";
 import { assessRisk, fmtMan, type Level, type RiskInput } from "@/lib/risk";
 import { buildReminders, toIcs } from "@/lib/schedule";
 import MarketLookup, { defaultQuery } from "./MarketLookup";
-import { isNative, saveFile, scheduleNotifications } from "@/lib/native";
+import { cancelNotifications, isNative, saveFile, scheduleNotifications } from "@/lib/native";
 import { exportJson, newProperty, normalize, useProperties, type Property } from "@/lib/store";
 
 const TABS = ["계산", "체크리스트", "특약", "일정", "비교", "상담"] as const;
@@ -56,6 +56,7 @@ export default function App() {
             className="ghost"
             onClick={() => {
               if (!confirm(`'${current.name}'을(를) 삭제할까요?`)) return;
+              void cancelNotifications([current.id]);
               setList((l) => l.filter((p) => p.id !== current.id));
               setCurrentId(null);
             }}
@@ -94,7 +95,10 @@ export default function App() {
               try {
                 const data = JSON.parse(await f.text());
                 if (!Array.isArray(data)) throw new Error();
-                setList(data.map(normalize));
+                const next = data.map(normalize);
+                // 백업으로 바뀌면서 사라지는 후보의 알림은 취소
+                void cancelNotifications(list.filter((p) => !next.some((n: Property) => n.id === p.id)).map((p) => p.id));
+                setList(next);
                 setCurrentId(null);
               } catch {
                 alert("백업 파일을 읽지 못했어요.");
@@ -346,7 +350,7 @@ function Schedule({ p, update }: { p: Property; update: (x: Partial<Property>) =
               }}
             >휴대폰 알림 예약</button>
           ) : (
-            <button className="primary" onClick={() => saveFile(`${p.name}_전세일정.ics`, toIcs(reminders), "text/calendar")}>
+            <button className="primary" onClick={() => saveFile(`${p.name}_전세일정.ics`, toIcs(reminders, p.id), "text/calendar")}>
               휴대폰 캘린더에 추가 (.ics)
             </button>
           )}
