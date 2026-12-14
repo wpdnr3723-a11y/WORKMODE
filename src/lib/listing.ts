@@ -1,0 +1,173 @@
+// 다른 사이트(네이버부동산·직방·다방 등)에서 공유한 매물 문구를 읽어 후보로 담기 위한 순수 함수.
+// 자동으로 읽은 값은 '추정'이다. 화면에서 사용자가 확인·수정한 뒤 담는다.
+import { INCHEON_GU, type HouseType } from "@/config/regions";
+import type { DealKind } from "./market";
+
+export type ListingSource = "naver" | "zigbang" | "dabang" | "peterpan" | "kb" | "other";
+export type ListingHouse = HouseType | "officetel";
+
+export type ListingDraft = {
+  url?: string;
+  source: ListingSource;
+  kind?: DealKind;
+  deposit?: number; // 만원 (매매면 매매가)
+  monthlyRent?: number; // 만원
+  area?: number; // 전용 ㎡
+  areaFromPyeong?: boolean; // 평으로 적힌 값을 ㎡로 바꿨는지
+  gu?: string;
+  guCode?: string;
+  dong?: string;
+  house?: ListingHouse;
+  title: string;
+};
+
+export const SOURCE_NAME: Record<ListingSource, string> = {
+  naver: "네이버부동산",
+  zigbang: "직방",
+  dabang: "다방",
+  peterpan: "피터팬",
+  kb: "KB부동산",
+  other: "기타",
+};
+
+const HOSTS: [RegExp, ListingSource][] = [
+  [/(^|\.)(land\.naver\.com|naver\.me)$/, "naver"],
+  [/(^|\.)zigbang\.com$/, "zigbang"],
+  [/(^|\.)(dabangapp\.com|dabang\.app)$/, "dabang"],
+  [/(^|\.)peterpanz\.com$/, "peterpan"],
+  [/(^|\.)kbland\.kr$/, "kb"],
+];
+const WORDS: [RegExp, ListingSource][] = [
+  [/네이버\s*부동산/, "naver"],
+  [/직방/, "zigbang"],
+  [/다방/, "dabang"],
+  [/피터팬/, "peterpan"],
+  [/KB\s*부동산/i, "kb"],
+];
+
+const PYEONG = 3.3058;
+const MONEY = "(\\d+(?:\\.\\d+)?\\s*억(?:\\s*\\d[\\d,]*\\s*천?)?|\\d[\\d,]*\\s*천?)\\s*(?:만\\s*원?|만)?";
+
+/** '2억 5,000', '2억5천', '2.5억', '5,000', '5천' → 만원 */
+export function parseMan(s: string): number | undefined {
+  const t = s.replace(/\s+/g, "");
+  const eok = t.match(/^(\d+(?:\.\d+)?)억(?:(\d[\d,]*)(천)?)?/);
+  if (eok) {
+    const rest = eok[2] ? Number(eok[2].replace(/,/g, "")) * (eok[3] ? 1000 : 1) : 0;
+    return Math.round(Number(eok[1]) * 10000 + rest);
+  }
+  const man = t.match(/^(\d[\d,]*)(천)?/);
+  if (man) return Number(man[1].replace(/,/g, "")) * (man[2] ? 1000 : 1);
+  return undefined;
+}
+
+function detectSource(text: string, url?: string): ListingSource {
+  if (url) {
+    try {
+      const host = new URL(url).hostname;
+      for (const [re, s] of HOSTS) if (re.test(host)) return s;
+    } catch {
+      /* 잘못된 링크는 무시 */
+    }
+  }
+  for (const [re, s] of WORDS) if (re.test(text)) return s;
+  return "other";
+}
+
+function detectHouse(text: string): ListingHouse | undefined {
+  if (/오피스텔/.test(text)) return "officetel";
+  if (/아파트/.test(text)) return "apt";
+  if (/빌라|연립|다세대|투룸|쓰리룸|원룸/.test(text)) return "rh";
+  return undefined;
+}
+
+function detectPrice(text: string): Pick<ListingDraft, "kind" | "deposit" | "monthlyRent"> {
+  // 월세: '월세 1000/50', '보증금 1,000 / 월 50', '1000/50 월세'
+  const wolse =
+    text.match(new RegExp(`월세\\s*${MONEY}\\s*\\/\\s*(\\d[\\d,]*)`)) ??
+    text.match(new RegExp(`보증금\\s*${MONEY}\\s*\\/?\\s*(?:월세?|월\\s*임대료)?\\s*(\\d[\\d,]*)\\s*만?`)) ??
+    (/월세/.test(text) ? text.match(new RegExp(`${MONEY}\\s*\\/\\s*(\\d[\\d,]*)`)) : null);
+  const first = (re: RegExp) => {
+    const m = text.match(re);
+    return m ? { at: m.index ?? 0, m } : null;
+  };
+  const jeonse = first(new RegExp(`전세\\s*${MONEY}`));
+  const sale = first(new RegExp(`매매\\s*${MONEY}`));
+  const wolseAt = wolse ? (wolse.index ?? 0) : Infinity;
+  // 문구에 먼저 나오는 거래 종류를 쓴다.
+  const cands = [
+    wolse ? { at: wolseAt, kind: "wolse" as const } : null,
+    jeonse ? { at: jeonse.at, kind: "jeonse" as const } : null,
+    sale ? { at: sale.at, kind: "sale" as const } : null,
+  ].filter((x): x is { at: number; kind: DealKind } => !!x);
+  if (!cands.length) {
+    const kind = /월세/.test(text) ? "wolse" : /전세/.test(text) ? "jeonse" : /매매/.test(text) ? "sale" : undefined;
+    return { kind };
+  }
+  const pick = cands.sort((a, b) => a.at - b.at)[0];
+  if (pick.kind === "wolse" && wolse) {
+    return { kind: "wolse", deposit: parseMan(wolse[1]), monthlyRent: Number(wolse[2].replace(/,/g, "")) };
+  }
+  const m = (pick.kind === "jeonse" ? jeonse : sale)!.m;
+  return { kind: pick.kind, deposit: parseMan(m[1]) };
+}
+
+function detectArea(text: string): Pick<ListingDraft, "area" | "areaFromPyeong"> {
+  const num = (s: string) => Math.round(Number(s) * 100) / 100;
+  const unit = "(?:㎡|m²|m2|제곱미터)";
+  const excl = text.match(new RegExp(`전용(?:면적)?\\s*:?\\s*(\\d+(?:\\.\\d+)?)\\s*${unit}`));
+  if (excl) return { area: num(excl[1]) };
+  // '84/59㎡' 처럼 공급/전용을 함께 적으면 뒤쪽이 전용
+  const pair = text.match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*\\/\\s*(\\d+(?:\\.\\d+)?)\\s*${unit}`));
+  if (pair) return { area: num(pair[2]) };
+  const one = text.match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*${unit}`));
+  if (one) return { area: num(one[1]) };
+  const py = text.match(/(\d+(?:\.\d+)?)\s*평/);
+  if (py) return { area: num(String(Number(py[1]) * PYEONG)), areaFromPyeong: true };
+  return {};
+}
+
+function detectPlace(text: string): Pick<ListingDraft, "gu" | "guCode" | "dong"> {
+  // 이름이 긴 것부터 찾는다 (남동구 안의 '동구' 오인 방지)
+  const gus = [...INCHEON_GU].sort((a, b) => b.name.length - a.name.length);
+  const gu = gus.find((g) => new RegExp(`(^|[^가-힣])${g.name}`).test(text));
+  const dongRe = /(^|[^가-힣\d])([가-힣]{1,5}\d{0,2}(?:동|\d가))(?=[^가-힣]|$)/g;
+  let dong: string | undefined;
+  if (gu) {
+    const after = text.match(new RegExp(`${gu.name}\\s+([가-힣]{1,5}\\d{0,2}(?:동|\\d가))(?=[^가-힣]|$)`));
+    dong = after?.[1];
+  }
+  if (!dong) {
+    for (const m of text.matchAll(dongRe)) {
+      if (!gus.some((g) => g.name === m[2])) {
+        dong = m[2];
+        break;
+      }
+    }
+  }
+  return { gu: gu?.name, guCode: gu?.code, dong };
+}
+
+export function parseListing(text: string): ListingDraft {
+  const url = text.match(/https?:\/\/[^\s<>"']+/)?.[0];
+  const body = url ? text.replace(url, " ") : text;
+  const title = body.split("\n").map((l) => l.trim()).find(Boolean)?.slice(0, 60) ?? "";
+  return {
+    url,
+    source: detectSource(text, url),
+    title,
+    house: detectHouse(body),
+    ...detectPrice(body),
+    ...detectArea(body),
+    ...detectPlace(body),
+  };
+}
+
+// 여러 사이트 바로가기. 검색 결과로 바로 여는 주소를 공개하지 않은 곳은 첫 화면을 열고 검색어를 복사해 준다.
+export const LISTING_SITES: { source: ListingSource; home: string }[] = [
+  { source: "naver", home: "https://m.land.naver.com/" },
+  { source: "zigbang", home: "https://www.zigbang.com/" },
+  { source: "dabang", home: "https://www.dabangapp.com/" },
+  { source: "peterpan", home: "https://www.peterpanz.com/" },
+  { source: "kb", home: "https://kbland.kr/" },
+];

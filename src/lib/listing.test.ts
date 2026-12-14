@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest";
+import { parseListing, parseMan } from "./listing";
+
+describe("parseMan", () => {
+  it("reads Korean money", () => {
+    expect(parseMan("2억 5,000")).toBe(25000);
+    expect(parseMan("2억5천")).toBe(25000);
+    expect(parseMan("2.5억")).toBe(25000);
+    expect(parseMan("2억")).toBe(20000);
+    expect(parseMan("5,000만원")).toBe(5000);
+    expect(parseMan("1천")).toBe(1000);
+  });
+});
+
+describe("parseListing", () => {
+  it("reads a jeonse villa share", () => {
+    const d = parseListing("[네이버 부동산] 인천 부평구 십정동 빌라 전세 1억 8,000\n전용 49.5㎡ 3/4층\nhttps://naver.me/AbCdEf");
+    expect(d).toMatchObject({
+      source: "naver", url: "https://naver.me/AbCdEf", kind: "jeonse", deposit: 18000,
+      area: 49.5, gu: "부평구", guCode: "28237", dong: "십정동", house: "rh",
+    });
+  });
+
+  it("reads wolse deposit/rent and supply/exclusive area", () => {
+    const d = parseListing("직방 | 미추홀구 주안동 투룸 월세 1000/55 84/59㎡ https://www.zigbang.com/home/villa/items/123");
+    expect(d).toMatchObject({ source: "zigbang", kind: "wolse", deposit: 1000, monthlyRent: 55, area: 59, gu: "미추홀구", guCode: "28177", dong: "주안동" });
+  });
+
+  it("converts pyeong and does not confuse 남동구 with 동구", () => {
+    const d = parseListing("남동구 구월동 아파트 매매 3억 2천 25평");
+    expect(d).toMatchObject({ kind: "sale", deposit: 32000, gu: "남동구", guCode: "28200", dong: "구월동", house: "apt", areaFromPyeong: true });
+    expect(d.area).toBeCloseTo(82.65, 1);
+  });
+
+  it("leaves unknown fields empty instead of guessing", () => {
+    const d = parseListing("https://www.dabangapp.com/room/xyz");
+    expect(d.source).toBe("dabang");
+    expect(d.kind).toBeUndefined();
+    expect(d.deposit).toBeUndefined();
+    expect(d.guCode).toBeUndefined();
+  });
+
+  it("flags officetel as a type without price data", () => {
+    expect(parseListing("연수구 송도동 오피스텔 전세 2억").house).toBe("officetel");
+  });
+
+  it("ignores building numbers like 101동", () => {
+    expect(parseListing("서구 101동 아파트 전세 2억").dong).toBeUndefined();
+  });
+});
