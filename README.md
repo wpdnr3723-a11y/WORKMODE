@@ -57,6 +57,7 @@
 6. 앱 빌드: `NEXT_PUBLIC_API_BASE=배포주소 npm run build:mobile && npx cap sync android`
 
 Vercel은 기본으로 `main` 브랜치를 배포합니다.
+서버 함수는 `vercel.json`에서 서울 리전(`icn1`)으로 실행합니다. 국내 공공 API(VWorld·공공데이터포털)는 해외 접속을 막는 경우가 있어서입니다.
 
 ### 인증키 사용량 보호
 - `/api/map`은 조건 값을 정해진 것만 받고(유형 rh·apt, 인천 구·군 코드, 기간 1·3·6개월) 결과를 12시간 캐시합니다. 좌표 검색이 일시 오류로 실패한 결과는 캐시하지 않습니다.
