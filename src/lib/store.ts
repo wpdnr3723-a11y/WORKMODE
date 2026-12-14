@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { emptyInput, type RiskInput } from "./risk";
 import type { MarketQuery } from "@/app/MarketLookup";
+import type { ListingMeta } from "./listing";
 import { saveFile } from "./native";
 
 export type Dates = {
@@ -21,6 +22,7 @@ export type Property = {
   memo: string;
   dates: Dates;
   market?: MarketQuery;
+  listing?: ListingMeta; // 다른 사이트에서 담은 매물이면 원래 링크·출처
 };
 
 const KEY = "jeonse-guard:v1";

@@ -1,6 +1,6 @@
 "use client";
 
-import { Capacitor } from "@capacitor/core";
+import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 import type { Reminder } from "./schedule";
 
 export const isNative = () => Capacitor.isNativePlatform();
@@ -61,4 +61,31 @@ function idBase(propertyId: string): number {
   let h = 0;
   for (const c of propertyId) h = (h * 31 + c.charCodeAt(0)) | 0;
   return (Math.abs(h) % 20_000_000) * 100;
+}
+
+// Android: 다른 앱의 '공유'로 받은 글(매물 링크·문구). 네이티브 쪽은 ShareReceiverPlugin.java.
+type ShareReceiver = {
+  getPending(): Promise<{ text?: string }>;
+  addListener(event: "shared", cb: (d: { text: string }) => void): Promise<PluginListenerHandle>;
+};
+const ShareReceiver = registerPlugin<ShareReceiver>("ShareReceiver");
+
+/** 공유받은 글을 받으면 cb를 부른다. 앱이 공유로 처음 열린 경우도 처리한다. 해제 함수를 돌려준다. */
+export function onSharedText(cb: (text: string) => void): () => void {
+  if (Capacitor.getPlatform() !== "android") return () => {};
+  let handle: PluginListenerHandle | undefined;
+  let stopped = false;
+  ShareReceiver.addListener("shared", (d) => d.text && cb(d.text))
+    .then((h) => {
+      if (stopped) void h.remove();
+      else handle = h;
+    })
+    .catch(() => {});
+  ShareReceiver.getPending()
+    .then((d) => !stopped && d.text && cb(d.text))
+    .catch(() => {});
+  return () => {
+    stopped = true;
+    handle?.remove();
+  };
 }

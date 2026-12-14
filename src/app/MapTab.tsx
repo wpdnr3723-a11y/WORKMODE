@@ -182,7 +182,7 @@ export default function MapTab({ onUseDeal }: { onUseDeal: UseDeal }) {
       <section className="card">
         <h2>지금 나온 매물 찾아보기</h2>
         <p className="muted small">
-          매물 정보는 공개 데이터가 없어서 같은 조건으로 네이버 검색을 열어요. 마음에 드는 집을 찾으면 꼭 &lsquo;계산&rsquo; 탭에서 위험도를 확인하세요.
+          매물 정보는 공개 데이터가 없어서 같은 조건으로 네이버 검색을 열어요. 마음에 드는 매물은 매물 화면의 &lsquo;공유&rsquo;로 이 앱에 담으면 &lsquo;비교&rsquo; 탭에서 같은 기준으로 비교할 수 있어요.
         </p>
         <a className="btn primary" href={listingSearchUrl(gu.name, dong, type, filter.kinds)} target="_blank" rel="noreferrer">
           인천 {gu.name} {dong ?? ""} 매물 검색 ↗

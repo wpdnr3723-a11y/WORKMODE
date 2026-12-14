@@ -84,3 +84,11 @@ button.small { padding: 4px 10px; min-height: 32px; font-size: .85rem; }
 .docgroup { border-top: 1px solid #e5e7eb; padding: 4px 0; }
 .docgroup:first-child { border-top: 0; }
 .check.sub { margin-left: 28px; color: #444; }
+.compare { display: grid; gap: 10px; }
+.cmp { border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+.cmp.danger { border-color: var(--danger); }
+.cmp.warn { border-color: #f0d49a; }
+.cmp-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.cmp-grid { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; }
+.cmp-grid span { color: #666; }
+.cmp-grid .bad { color: var(--danger); }
